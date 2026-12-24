@@ -7,9 +7,44 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<header id="topbar">
+  <strong id="root-name">Service Map</strong>
+  <nav id="tabs">
+    <button data-tab="map" class="tab">Map</button>
+    <button data-tab="table" class="tab">Table</button>
+  </nav>
+  <span id="conn" class="conn" title="connection status"></span>
+</header>
 <main>
-<h1>SXIII's Services</h1>
-<p>Service map is under construction (stage 1 skeleton).</p>
+  <section id="view-map" class="view">
+    <canvas id="map-canvas"></canvas>
+    <button id="reset-layout" class="ghost" title="Reset layout">Reset layout</button>
+    <aside id="details" class="panel" hidden>
+      <button id="details-close" class="ghost" aria-label="Close">×</button>
+      <h2 id="details-name"></h2>
+      <p id="details-status"></p>
+      <p id="details-meta" class="muted"></p>
+      <canvas id="details-chart" width="260" height="60"></canvas>
+      <p id="details-endpoints" class="muted" hidden></p>
+    </aside>
+  </section>
+  <section id="view-table" class="view" hidden>
+    <div id="table-controls">
+      <input id="search" type="search" placeholder="Search…">
+      <select id="filter-status">
+        <option value="">All statuses</option>
+        <option value="1">up</option>
+        <option value="2">degraded</option>
+        <option value="3">down</option>
+        <option value="0">unknown</option>
+      </select>
+      <select id="filter-group"><option value="">All groups</option></select>
+    </div>
+    <div id="table-wrap"></div>
+  </section>
+  <section id="view-tools" class="view" hidden></section>
+  <section id="view-settings" class="view" hidden></section>
 </main>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

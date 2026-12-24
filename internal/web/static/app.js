@@ -1,0 +1,307 @@
+// SXIII Service Map — public frontend.
+// Single EventSource with exponential reconnect, tabs via location.hash,
+// #k=<token> admin bootstrap, layout persistence, details panel.
+
+import { MapView } from './map.js';
+import { TableView } from './table.js';
+
+const STATUS_NAMES = ['unknown', 'up', 'degraded', 'down', 'paused', 'discovered'];
+const HISTORY_LEN = 60;
+
+const state = {
+  root: null,
+  nodes: [],
+  byId: new Map(),
+  statuses: new Map(), // id -> {status, ms, lastCheck}
+  history: new Map(),  // id -> {buf: Float32Array(60), idx, count}
+  admin: false,
+};
+
+let adminModule = null;
+let es = null;
+let backoff = 1000;
+let lastEventId = null;
+
+const $ = sel => document.querySelector(sel);
+
+// ---------- SSE ----------
+
+function connect() {
+  if (es) { es.close(); es = null; }
+  es = new EventSource('/api/v1/stream');
+  es.onopen = () => {
+    backoff = 1000;
+    $('#conn').className = 'conn ok';
+  };
+  es.addEventListener('snapshot', e => {
+    lastEventId = e.lastEventId;
+    applyTopology(JSON.parse(e.data));
+  });
+  es.addEventListener('delta', e => {
+    lastEventId = e.lastEventId;
+    applyDelta(JSON.parse(e.data));
+  });
+  es.onerror = () => {
+    $('#conn').className = 'conn bad';
+    es.close();
+    es = null;
+    // Exponential reconnect 1..30 s; server sends a fresh snapshot on
+    // reconnect when the gap is too large.
+    setTimeout(connect, backoff);
+    backoff = Math.min(30000, backoff * 2);
+  };
+}
+
+function applyTopology(topo) {
+  state.root = topo.root;
+  state.nodes = topo.nodes || [];
+  state.byId = new Map(state.nodes.map(n => [n.id, n]));
+  $('#root-name').textContent = topo.root.name || 'Service Map';
+  map.setTopology(topo.root, state.nodes);
+  table.setTopology(topo.root, state.nodes);
+  fillGroups();
+  pushStatuses();
+}
+
+function applyDelta(delta) {
+  for (const [id, v] of Object.entries(delta.n || {})) {
+    const [status, ms] = v;
+    state.statuses.set(id, { status, ms, lastCheck: delta.t });
+    pushHistory(id, ms);
+  }
+  map.setStatuses(statusesForMap());
+  table.updateStatuses(state.statuses);
+  table.rememberStatuses(state.statuses);
+  table.applyFilter();
+  if (selected) renderDetails(selected);
+}
+
+function statusesForMap() {
+  const m = new Map();
+  for (const [id, st] of state.statuses) m.set(id, st);
+  return m;
+}
+
+function pushHistory(id, ms) {
+  let h = state.history.get(id);
+  if (!h) {
+    h = { buf: new Float32Array(HISTORY_LEN), idx: 0, count: 0 };
+    state.history.set(id, h);
+  }
+  h.buf[h.idx] = ms >= 0 ? ms : NaN;
+  h.idx = (h.idx + 1) % HISTORY_LEN;
+  if (h.count < HISTORY_LEN) h.count++;
+}
+
+function pushStatuses() {
+  map.setStatuses(statusesForMap());
+  table.updateStatuses(state.statuses);
+  table.rememberStatuses(state.statuses);
+}
+
+// ---------- views ----------
+
+const map = new MapView($('#map-canvas'), {
+  layoutKey: 'svcmap:v1:public:layout',
+  onNodeClick: id => openDetails(id),
+});
+
+const table = new TableView($('#table-wrap'), {
+  onNodeClick: id => openDetails(id),
+});
+
+$('#reset-layout').addEventListener('click', () => map.resetLayout());
+
+const VIEWS = ['map', 'table', 'tools', 'settings'];
+
+function switchView(name) {
+  if (!VIEWS.includes(name)) name = 'map';
+  if ((name === 'tools' || name === 'settings') && !state.admin) name = 'map';
+  for (const v of VIEWS) {
+    const el = $('#view-' + v);
+    if (el) el.hidden = v !== name;
+  }
+  for (const btn of document.querySelectorAll('.tab')) {
+    btn.classList.toggle('active', btn.dataset.tab === name);
+  }
+  if (location.hash !== '#' + name) {
+    suppressHash = true;
+    location.hash = '#' + name;
+  }
+  if (name === 'map') { map.resize(); map.markDirty(); }
+}
+
+let suppressHash = false;
+addEventListener('hashchange', () => {
+  if (suppressHash) { suppressHash = false; return; }
+  const h = location.hash.slice(1);
+  if (h.startsWith('k=')) return; // token fragment handled at load
+  switchView(h || 'map');
+});
+
+for (const btn of document.querySelectorAll('.tab')) {
+  btn.addEventListener('click', () => switchView(btn.dataset.tab));
+}
+
+// ---------- filters ----------
+
+function fillGroups() {
+  const sel = $('#filter-group');
+  const groups = [...new Set(state.nodes.map(n => n.group).filter(Boolean))].sort();
+  sel.textContent = '';
+  const all = document.createElement('option');
+  all.value = '';
+  all.textContent = 'All groups';
+  sel.appendChild(all);
+  for (const g of groups) {
+    const o = document.createElement('option');
+    o.value = g;
+    o.textContent = g;
+    sel.appendChild(o);
+  }
+}
+
+$('#search').addEventListener('input', e => table.setFilter({ search: e.target.value }));
+$('#filter-status').addEventListener('change', e => table.setFilter({ status: e.target.value }));
+$('#filter-group').addEventListener('change', e => table.setFilter({ group: e.target.value }));
+
+// ---------- details panel ----------
+
+let selected = null;
+
+function openDetails(id) {
+  selected = id;
+  map.setSelected(id);
+  renderDetails(id);
+  $('#details').hidden = false;
+}
+
+$('#details-close').addEventListener('click', () => {
+  selected = null;
+  $('#details').hidden = true;
+  map.setSelected(null);
+});
+
+function renderDetails(id) {
+  const n = state.byId.get(id);
+  if (!n) return;
+  $('#details-name').textContent = n.name || id;
+  const st = state.statuses.get(id) || { status: 0, ms: -1 };
+  const name = STATUS_NAMES[st.status] || 'unknown';
+  const p = $('#details-status');
+  p.textContent = '';
+  const dot = document.createElement('span');
+  dot.className = 'status-dot st-' + name;
+  p.appendChild(dot);
+  p.appendChild(document.createTextNode(name + (st.ms >= 0 ? ' · ' + st.ms + ' ms' : '')));
+
+  const meta = [];
+  if (n.group) meta.push('group: ' + n.group);
+  if (n.tags && n.tags.length) meta.push('tags: ' + n.tags.join(', '));
+  $('#details-meta').textContent = meta.join(' · ');
+
+  drawChart(id);
+
+  const ep = $('#details-endpoints');
+  if (state.admin) {
+    const lines = [];
+    if (n.external_url) lines.push('external: ' + n.external_url);
+    if (n.internal_address) lines.push('internal: ' + n.internal_address);
+    if (n.interval) lines.push('interval: ' + n.interval);
+    ep.textContent = lines.join('\n');
+    ep.hidden = lines.length === 0;
+    ep.style.whiteSpace = 'pre-line';
+  } else {
+    ep.hidden = true;
+  }
+}
+
+function drawChart(id) {
+  const c = $('#details-chart');
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  const h = state.history.get(id);
+  if (!h || !h.count) return;
+  const w = c.width, ht = c.height;
+  const start = (h.idx - h.count + HISTORY_LEN) % HISTORY_LEN;
+  let max = 1;
+  for (let i = 0; i < h.count; i++) {
+    const v = h.buf[(start + i) % HISTORY_LEN];
+    if (Number.isFinite(v) && v > max) max = v;
+  }
+  const bw = w / HISTORY_LEN;
+  ctx.fillStyle = '#58a6ff';
+  for (let i = 0; i < h.count; i++) {
+    const v = h.buf[(start + i) % HISTORY_LEN];
+    if (!Number.isFinite(v)) continue;
+    const bh = Math.max(1, (v / max) * (ht - 4));
+    ctx.fillRect(i * bw, ht - bh, Math.max(1, bw - 1), bh);
+  }
+}
+
+// ---------- admin bootstrap ----------
+
+async function tryAdminToken(token) {
+  const resp = await fetch('/api/v1/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+    credentials: 'same-origin',
+  });
+  if (resp.status !== 204) return false; // invalid -> public view, no message
+  await enableAdmin();
+  return true;
+}
+
+export async function enableAdmin() {
+  state.admin = true;
+  map.opts.layoutKey = 'svcmap:v1:admin:layout';
+  map.reloadLayout();
+  const tabs = $('#tabs');
+  for (const name of ['tools', 'settings']) {
+    if (tabs.querySelector(`[data-tab="${name}"]`)) continue;
+    const btn = document.createElement('button');
+    btn.className = 'tab';
+    btn.dataset.tab = name;
+    btn.textContent = name[0].toUpperCase() + name.slice(1);
+    btn.addEventListener('click', () => switchView(name));
+    tabs.appendChild(btn);
+  }
+  table.setAdmin(true);
+  // Lazy-load the admin module; it registers itself for teardown.
+  if (!adminModule) {
+    adminModule = await import('/admin.js');
+  }
+  window.__svcmapDisableAdmin = disableAdmin;
+  await adminModule.init({
+    state,
+    switchView,
+    refresh: connect,
+    getSelected: () => selected,
+  });
+}
+
+export async function disableAdmin() {
+  if (adminModule) {
+    await adminModule.destroy();
+    adminModule = null;
+  }
+  // Full teardown: SSE closed, listeners removed, tabs removed, reload.
+  location.reload();
+}
+
+// ---------- boot ----------
+
+(function boot() {
+  const hash = location.hash.slice(1);
+  if (hash.startsWith('k=')) {
+    // Remove the fragment immediately so it never reaches Referer/logs.
+    history.replaceState(null, '', location.pathname + location.search);
+    const token = hash.slice(2);
+    if (token) {
+      tryAdminToken(token).then(ok => { if (!ok) switchView('map'); });
+    }
+  }
+  switchView(location.hash.slice(1) || 'map');
+  connect();
+})();
