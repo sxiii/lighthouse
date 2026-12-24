@@ -1,0 +1,136 @@
+package discovery
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"svcmap/internal/db"
+)
+
+func TestCoolifyFetch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok123" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/applications":
+			_, _ = w.Write([]byte(`[
+				{"uuid":"u1","name":"Gitea","fqdn":"git.example.com"},
+				{"uuid":"u2","name":"Docs","fqdn":"docs.lan"}
+			]`))
+		case "/api/v1/services":
+			_, _ = w.Write([]byte(`[{"uuid":"s1","name":"Redis"}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Coolify{BaseURL: srv.URL, Token: "tok123", Client: srv.Client()}
+	nodes, err := c.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 3 {
+		t.Fatalf("expected 3 nodes, got %d: %+v", len(nodes), nodes)
+	}
+	if nodes[0].URL != "https://git.example.com" {
+		t.Errorf("unexpected url: %s", nodes[0].URL)
+	}
+	if nodes[1].URL != "http://docs.lan" {
+		t.Errorf("internal-looking fqdn should use http: %s", nodes[1].URL)
+	}
+}
+
+func TestCoolifyAuthFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	c := &Coolify{BaseURL: srv.URL, Token: "bad", Client: srv.Client()}
+	if _, err := c.Fetch(context.Background()); err == nil {
+		t.Fatal("expected error on 401")
+	}
+}
+
+func TestXOFetch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/v0/vms" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Cookie") != "token=xo-tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{"id":"vm1","name_label":"web-01","power_state":"Running",
+			 "addresses":{"0":{"ip":"10.0.20.5"}}},
+			{"id":"vm2","name_label":"db-01","power_state":"Halted",
+			 "addresses":{"0":"10.0.20.6"}}
+		]`))
+	}))
+	defer srv.Close()
+
+	c := &XenOrchestra{BaseURL: srv.URL, Token: "xo-tok", Client: srv.Client()}
+	nodes, err := c.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 2 {
+		t.Fatalf("expected 2 VMs, got %d", len(nodes))
+	}
+	if nodes[0].Address != "10.0.20.5" || nodes[0].PowerState != "Running" {
+		t.Errorf("unexpected vm1: %+v", nodes[0])
+	}
+	if nodes[1].Address != "10.0.20.6" {
+		t.Errorf("unexpected vm2 address: %+v", nodes[1])
+	}
+}
+
+func TestOutageKeepsLastSnapshot(t *testing.T) {
+	d, err := db.Open(t.TempDir() + "/disc.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	m := NewManager(d, srv.URL, "tok", "", "")
+	// First sync fails but must not crash; then a "good" snapshot is stored
+	// manually, and another outage must keep those nodes.
+	m.SyncAll(context.Background())
+	good := Snapshot{Source: "coolify", SyncedAt: time.Now(), Nodes: []Node{{ID: "coolify:u1", Name: "Gitea", Source: "coolify"}}}
+	m.store(good)
+
+	// Break the server by closing it; sync must keep the cached nodes.
+	srv.Close()
+	m.SyncAll(context.Background())
+
+	nodes, at, err := m.Cached("coolify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 || nodes[0].Name != "Gitea" {
+		t.Fatalf("last snapshot was not kept: %+v", nodes)
+	}
+	if at.IsZero() {
+		t.Fatal("synced_at missing")
+	}
+	st := m.Status()
+	if st["enabled"] != true {
+		t.Fatalf("status: %+v", st)
+	}
+}
+
+func nowFn() (t timeT) { return }
+
+type timeT struct{}

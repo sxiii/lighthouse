@@ -18,6 +18,7 @@ import (
 	"svcmap/internal/checker"
 	"svcmap/internal/config"
 	"svcmap/internal/db"
+	"svcmap/internal/discovery"
 	"svcmap/internal/store"
 )
 
@@ -114,6 +115,14 @@ func main() {
 	chk := checker.New(cfgStore.Get, mon, checker.DefaultWorkers)
 	go chk.Run(ctx)
 
+	// Auto-discovery (Coolify / Xen Orchestra); optional, never blocking.
+	disc := discovery.NewManager(database,
+		os.Getenv("COOLIFY_URL"), os.Getenv("COOLIFY_TOKEN"),
+		os.Getenv("XO_URL"), os.Getenv("XO_TOKEN"))
+	if disc.Enabled() {
+		go disc.Run(ctx)
+	}
+
 	app := api.New(api.Params{
 		CfgFn:          cfgStore.Get,
 		Store:          mon,
@@ -121,6 +130,7 @@ func main() {
 		Sessions:       sessions,
 		Tokens:         tokens,
 		Scheduler:      chk,
+		Discovery:      disc,
 		AllowAnyTarget: os.Getenv("ALLOW_ANY_TARGET") == "true",
 	})
 	go app.RunPublisher(ctx)

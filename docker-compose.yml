@@ -1,0 +1,22 @@
+services:
+  svcmap:
+    build: .
+    restart: unless-stopped
+    cap_add: [NET_RAW]          # ICMP checks
+    environment:
+      - SVCMAP_CONFIG=/app/config/services.yaml
+      - SVCMAP_DB=/app/data/svcmap.db
+      - ADMIN_TOKEN_HASHES=${ADMIN_TOKEN_HASHES}
+      - SESSION_TTL=720h
+      - COOLIFY_URL=${COOLIFY_URL}
+      - COOLIFY_TOKEN=${COOLIFY_TOKEN}
+      - XO_URL=${XO_URL}
+      - XO_TOKEN=${XO_TOKEN}
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/app/data   # должен быть записываем uid 65534 (chown 65534 data)
+    mem_limit: 64m
+    expose: ["8080"]
+    healthcheck:
+      test: ["CMD", "/app/svcmap", "healthcheck"]
+      interval: 30s

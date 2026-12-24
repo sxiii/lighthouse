@@ -94,7 +94,10 @@ func (a *App) handleStream(w http.ResponseWriter, r *http.Request) {
 // event. Public snapshots are served from the pre-serialized cache.
 func (a *App) snapshotPayload(admin bool) []byte {
 	if admin {
-		return mustJSON(buildAdminTopology(a.cfgFn(), a.st.Snapshot(), a.pausedSet(), a.hiddenSet()))
+		cfg := a.cfgFn()
+		topo := buildAdminTopology(cfg, a.st.Snapshot(), a.pausedSet(), a.hiddenSet())
+		topo.Nodes = append(topo.Nodes, a.discoveredAdminNodes(cfg)...)
+		return mustJSON(topo)
 	}
 	if p := a.PublicSnapshot(); len(p) > 0 {
 		return p

@@ -1,0 +1,346 @@
+// Package discovery syncs nodes from external platforms (Coolify, Xen
+// Orchestra). Results are cached in SQLite; the last snapshot is served when
+// an API is down. Discovered nodes never overwrite manual config data.
+package discovery
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Node is a discovered service.
+type Node struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	URL        string `json:"url,omitempty"`     // external URL, if known
+	Address    string `json:"address,omitempty"` // internal address, if known
+	PowerState string `json:"power_state,omitempty"`
+	Source     string `json:"source"`
+}
+
+// Snapshot is one cached sync result.
+type Snapshot struct {
+	Source    string    `json:"source"`
+	Nodes     []Node    `json:"nodes"`
+	SyncedAt  time.Time `json:"synced_at"`
+	LastError string    `json:"last_error,omitempty"`
+}
+
+// Connector fetches nodes from one platform.
+type Connector interface {
+	Source() string
+	Fetch(ctx context.Context) ([]Node, error)
+}
+
+// Manager runs background syncs and caches snapshots.
+type Manager struct {
+	db       *sql.DB
+	client   *http.Client
+	coolify  Connector
+	xo       Connector
+	interval time.Duration
+}
+
+// NewManager builds the manager from environment configuration. Connectors
+// that are not configured (missing URL/token) are skipped, so external API
+// outages and absent integrations never affect monitoring.
+func NewManager(db *sql.DB, coolifyURL, coolifyToken, xoURL, xoToken string) *Manager {
+	m := &Manager{
+		db:       db,
+		client:   &http.Client{Timeout: 15 * time.Second},
+		interval: 8 * time.Minute,
+	}
+	if coolifyURL != "" && coolifyToken != "" {
+		m.coolify = &Coolify{BaseURL: strings.TrimRight(coolifyURL, "/"), Token: coolifyToken, Client: m.client}
+	}
+	if xoURL != "" && xoToken != "" {
+		m.xo = &XenOrchestra{BaseURL: strings.TrimRight(xoURL, "/"), Token: xoToken, Client: m.client}
+	}
+	return m
+}
+
+// Enabled reports whether at least one connector is configured.
+func (m *Manager) Enabled() bool { return m.coolify != nil || m.xo != nil }
+
+// Run blocks, syncing every interval until ctx is cancelled.
+func (m *Manager) Run(ctx context.Context) {
+	if !m.Enabled() {
+		return
+	}
+	t := time.NewTicker(m.interval)
+	defer t.Stop()
+	// Initial sync shortly after start.
+	initial := time.NewTimer(10 * time.Second)
+	defer initial.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-initial.C:
+			m.SyncAll(ctx)
+			initial.Stop()
+		case <-t.C:
+			m.SyncAll(ctx)
+		}
+	}
+}
+
+// SyncAll syncs every configured connector.
+func (m *Manager) SyncAll(ctx context.Context) {
+	if m.coolify != nil {
+		m.syncOne(ctx, m.coolify)
+	}
+	if m.xo != nil {
+		m.syncOne(ctx, m.xo)
+	}
+}
+
+func (m *Manager) syncOne(ctx context.Context, c Connector) {
+	snap := Snapshot{Source: c.Source(), SyncedAt: time.Now()}
+	nodes, err := c.Fetch(ctx)
+	if err != nil {
+		snap.LastError = err.Error()
+		// Keep the previous nodes in cache; only record the error.
+		if prev, _, perr := m.Cached(snap.Source); perr == nil {
+			snap.Nodes = prev
+		}
+	} else {
+		snap.Nodes = nodes
+		snap.LastError = ""
+	}
+	m.store(snap)
+}
+
+func (m *Manager) store(s Snapshot) {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return
+	}
+	_, err = m.db.Exec(`INSERT INTO discovery_cache (source, payload, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(source) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`,
+		s.Source, string(b), time.Now().Unix())
+	if err != nil {
+		return
+	}
+}
+
+// Cached returns the last snapshot for a source.
+func (m *Manager) Cached(source string) ([]Node, time.Time, error) {
+	var payload string
+	var updatedAt int64
+	err := m.db.QueryRow(`SELECT payload, updated_at FROM discovery_cache WHERE source = ?`, source).Scan(&payload, &updatedAt)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var snap Snapshot
+	if err := json.Unmarshal([]byte(payload), &snap); err != nil {
+		return nil, time.Time{}, err
+	}
+	return snap.Nodes, time.Unix(updatedAt, 0), nil
+}
+
+// Status summarizes connector state for the admin API.
+func (m *Manager) Status() map[string]any {
+	out := map[string]any{"enabled": m.Enabled()}
+	for _, c := range []Connector{m.coolify, m.xo} {
+		if c == nil {
+			continue
+		}
+		src := c.Source()
+		nodes, at, err := m.Cached(src)
+		entry := map[string]any{"configured": true, "nodes": len(nodes)}
+		if err == nil {
+			entry["synced_at"] = at.Unix()
+		}
+		if prev, _, perr := m.Cached(src); perr == nil {
+			_ = prev
+			var payload string
+			_ = m.db.QueryRow(`SELECT payload FROM discovery_cache WHERE source = ?`, src).Scan(&payload)
+			var snap Snapshot
+			if json.Unmarshal([]byte(payload), &snap) == nil && snap.LastError != "" {
+				entry["last_error"] = snap.LastError
+			}
+		}
+		out[src] = entry
+	}
+	return out
+}
+
+// ---------- Coolify ----------
+
+// Coolify connector: Bearer token against the Coolify REST API.
+type Coolify struct {
+	BaseURL string
+	Token   string
+	Client  *http.Client
+}
+
+// Source identifies the connector.
+func (c *Coolify) Source() string { return "coolify" }
+
+// Fetch pulls applications and services.
+func (c *Coolify) Fetch(ctx context.Context) ([]Node, error) {
+	var nodes []Node
+	seen := map[string]bool{}
+
+	// Applications carry FQDNs — the best external URL source.
+	var apps []map[string]any
+	if err := c.get(ctx, "/api/v1/applications", &apps); err == nil {
+		for _, a := range apps {
+			uuid, _ := a["uuid"].(string)
+			name, _ := a["name"].(string)
+			fqdn, _ := a["fqdn"].(string)
+			if uuid == "" {
+				continue
+			}
+			id := "coolify:" + uuid
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			n := Node{ID: id, Name: name, Source: "coolify"}
+			if fqdn != "" && !strings.HasPrefix(fqdn, ".") {
+				scheme := "https"
+				if isPrivateName(fqdn) {
+					scheme = "http"
+				}
+				n.URL = scheme + "://" + fqdn
+			}
+			nodes = append(nodes, n)
+		}
+	}
+
+	// Services without applications: include by name only.
+	var services []map[string]any
+	if err := c.get(ctx, "/api/v1/services", &services); err == nil {
+		for _, s := range services {
+			uuid, _ := s["uuid"].(string)
+			name, _ := s["name"].(string)
+			if uuid == "" || seen["coolify:"+uuid] {
+				continue
+			}
+			seen["coolify:"+uuid] = true
+			nodes = append(nodes, Node{ID: "coolify:" + uuid, Name: name, Source: "coolify"})
+		}
+	}
+
+	if apps == nil && services == nil {
+		return nil, errors.New("coolify: neither /applications nor /services responded")
+	}
+	return nodes, nil
+}
+
+func (c *Coolify) get(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.BaseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("coolify: %s returned %d", path, resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// ---------- Xen Orchestra ----------
+
+// XenOrchestra connector: REST /rest/v0 with a cookie token.
+type XenOrchestra struct {
+	BaseURL string
+	Token   string
+	Client  *http.Client
+}
+
+// Source identifies the connector.
+func (c *XenOrchestra) Source() string { return "xo" }
+
+// Fetch lists VMs with name, power state and addresses.
+func (c *XenOrchestra) Fetch(ctx context.Context) ([]Node, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET",
+		c.BaseURL+"/rest/v0/vms?fields=name_label,power_state,addresses", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Cookie", "token="+c.Token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("xo: /rest/v0/vms returned %d", resp.StatusCode)
+	}
+	var vms []map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&vms); err != nil {
+		return nil, err
+	}
+	var nodes []Node
+	for _, vm := range vms {
+		id, _ := vm["id"].(string)
+		if id == "" {
+			continue
+		}
+		name, _ := vm["name_label"].(string)
+		power, _ := vm["power_state"].(string)
+		n := Node{ID: "xo:" + id, Name: name, PowerState: power, Source: "xo"}
+		if addrs, ok := vm["addresses"].(map[string]any); ok {
+			n.Address = firstIP(addrs)
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes, nil
+}
+
+func firstIP(addrs map[string]any) string {
+	for _, v := range addrs {
+		switch a := v.(type) {
+		case string:
+			if isIPOrFails(a) {
+				return a
+			}
+		case map[string]any:
+			if ip, ok := a["ip"].(string); ok && ip != "" {
+				return ip
+			}
+		}
+	}
+	return ""
+}
+
+func isIPOrFails(s string) bool {
+	// Accept "ip" or "ip/mac"-ish strings; the XO driver returns "ip" alone
+	// or objects — anything else is skipped.
+	return strings.Count(s, ".") == 3 || strings.Count(s, ":") >= 2
+}
+
+func isPrivateName(host string) bool {
+	// Heuristic for discovered FQDNs: internal-looking names get plain http.
+	lower := strings.ToLower(host)
+	return strings.HasSuffix(lower, ".local") || strings.HasSuffix(lower, ".lan") ||
+		strings.HasSuffix(lower, ".internal")
+}
+
+func copyDiscard(src interface{ Read([]byte) (int, error) }) (int, error) {
+	buf := make([]byte, 4096)
+	total := 0
+	for {
+		n, err := src.Read(buf)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+}

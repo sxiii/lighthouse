@@ -20,6 +20,7 @@ import (
 	"svcmap/internal/auth"
 	"svcmap/internal/checker"
 	"svcmap/internal/config"
+	"svcmap/internal/discovery"
 	"svcmap/internal/hub"
 	"svcmap/internal/store"
 	"svcmap/internal/web"
@@ -47,6 +48,7 @@ type App struct {
 	sessions *auth.Sessions
 	tokens   *auth.Tokens
 	sched    *checker.Scheduler
+	disc     *discovery.Manager
 	pubHub   *hub.Hub
 	adminHub *hub.Hub
 
@@ -67,6 +69,7 @@ type Params struct {
 	Sessions       *auth.Sessions
 	Tokens         *auth.Tokens
 	Scheduler      *checker.Scheduler
+	Discovery      *discovery.Manager
 	AllowAnyTarget bool
 }
 
@@ -79,6 +82,7 @@ func New(p Params) *App {
 		sessions:       p.Sessions,
 		tokens:         p.Tokens,
 		sched:          p.Scheduler,
+		disc:           p.Discovery,
 		pubHub:         hub.New(sseMaxClients),
 		adminHub:       hub.New(sseMaxClients),
 		sessionLimiter: auth.NewLimiter(5, time.Minute),
@@ -106,6 +110,8 @@ func (a *App) Handler() http.Handler {
 	a.route(mux, "PATCH /api/v1/nodes/{id}", RoleAdmin, a.handleNodePatch)
 	a.route(mux, "POST /api/v1/tools/probe", RoleAdmin, a.handleProbe)
 	a.route(mux, "GET /api/v1/export", RoleAdmin, a.handleExport)
+	a.route(mux, "GET /api/v1/discovery", RoleAdmin, a.handleDiscoveryStatus)
+	a.route(mux, "POST /api/v1/discovery/sync", RoleAdmin, a.handleDiscoverySync)
 
 	return securityHeaders(mux)
 }
@@ -198,7 +204,9 @@ func (a *App) handleTopology(w http.ResponseWriter, r *http.Request) {
 	if a.roleOf(r) == RoleAdmin {
 		paused := a.pausedSet()
 		hidden := a.hiddenSet()
-		_ = json.NewEncoder(w).Encode(buildAdminTopology(cfg, states, paused, hidden))
+		topo := buildAdminTopology(cfg, states, paused, hidden)
+		topo.Nodes = append(topo.Nodes, a.discoveredAdminNodes(cfg)...)
+		_ = json.NewEncoder(w).Encode(topo)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(buildPublicTopology(cfg, states))
