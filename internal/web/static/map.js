@@ -292,60 +292,70 @@ export class MapView {
     // The taiji needs exactly two hubs; anything else falls back to orbs.
     if (clusters.length !== 2) { this.circleLayout(root, children); return; }
 
-    const info = clusters.map(cl => {
+    // Cards form concentric halos AROUND the hub card — the "inner circle"
+    // of each taiji side (yin top, yang bottom). Rings are filled with even
+    // angular spacing (deterministic), with an AABB push-out as a safety
+    // net. Placed in hub-local coordinates; the circle then contains halos.
+    let maxExtent = 0;
+    for (const cl of clusters) {
+      const hc = this.cardFor(cl.node);
       const sizes = cl.ch.map(c => this.cardFor(c));
-      return {
-        cl,
-        fw: Math.max(...sizes.map(s => s.w)),
-        fh: Math.max(...sizes.map(s => s.h)),
-      };
-    });
-    // The circle is sized so that EVERY card fits on the outer rim (one
-    // single ring, no inner layers): each petal's arc must hold n cards
-    // within ~176°, plus a margin so the AABB check never nudges outward.
-    const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP + 20)));
-    const R = Math.min(2800, need / (0.49 * 2 * Math.PI) + 70);
+      const fw = Math.max(...sizes.map(s => s.w));
+      const fh = Math.max(...sizes.map(s => s.h));
+      const taken = [{ x: 0, y: 0, w: hc.w, h: hc.h }];
+      let extent = Math.hypot(hc.w, hc.h) / 2;
+      cl.local = [];
+      let remaining = cl.ch.map((c, i) => ({ node: c, w: sizes[i].w, h: sizes[i].h }));
+      let ringR = extent + Math.hypot(fw, fh) / 2 + GAP + 8;
+      let offset = 0;
+      let guard = 0;
+      while (remaining.length && guard++ < 12) {
+        const cap = Math.max(1, Math.floor((2 * Math.PI * ringR) / (fw + GAP + 16)));
+        const cnt = Math.min(cap, remaining.length);
+        for (let j = 0; j < cnt; j++) {
+          const { node: c, w, h } = remaining[j];
+          const a = offset + (2 * Math.PI * j) / cnt;
+          let r = ringR;
+          let x = Math.cos(a) * r, y = Math.sin(a) * r;
+          for (let attempt = 0; attempt < 24; attempt++) {
+            x = Math.cos(a) * r; y = Math.sin(a) * r;
+            const hit = taken.some(p =>
+              Math.abs(x - p.x) < (w + p.w) / 2 + GAP &&
+              Math.abs(y - p.y) < (h + p.h) / 2 + GAP);
+            if (!hit) break;
+            r += 10; // safety net: nudge outward along the same angle
+          }
+          cl.local.push({ node: c, dx: x, dy: y });
+          taken.push({ x, y, w, h });
+          extent = Math.max(extent, Math.hypot(Math.abs(x) + w / 2, Math.abs(y) + h / 2));
+        }
+        remaining = remaining.slice(cnt);
+        offset += Math.PI / cnt; // rotate the next ring so cards interleave
+        ringR += fh + GAP + 8;
+      }
+      maxExtent = Math.max(maxExtent, extent);
+    }
+
+    // The big circle contains both halos with breathing room around each.
+    const R = Math.min(3200, Math.max(700, 2 * (maxExtent + 140)));
     this.yinyang = { R };
 
     // Objects stay vertical: Coolify hub in the TOP dot, Xen in the bottom
-    // one, petals along the top/bottom rims. Only the decorative S-curve
-    // underneath is rotated 90° (see draw).
+    // one. Only the decorative S-curve underneath is rotated 90° (see draw).
     const hubs = [
-      { ...info[0], hx: 0, hy: -R / 2, center: -Math.PI / 2 }, // top dot
-      { ...info[1], hx: 0, hy: +R / 2, center: +Math.PI / 2 }, // bottom dot
+      { cl: clusters[0], hx: 0, hy: -R / 2 }, // top dot (yin)
+      { cl: clusters[1], hx: 0, hy: +R / 2 }, // bottom dot (yang)
     ];
     let placed = false;
     for (const h of hubs) {
       if (Number.isNaN(h.cl.node.x)) { h.cl.node.x = h.hx; h.cl.node.y = h.hy; placed = true; }
-      // EVERY card stands on the outer rim: even angular distribution across
-      // the petal's arc, with an AABB check as a safety net (it should never
-      // trigger because R was sized to fit; if it does, nudge outward).
-      const hc = this.cardFor(h.cl.node);
-      const taken = [{ x: h.cl.node.x, y: h.hy, w: hc.w, h: hc.h }];
-      const ringR0 = R - h.fh / 2 - 14;
-      const spread = Math.min(0.49 * 2 * Math.PI, h.cl.ch.length * (h.fw + GAP + 20) / ringR0);
-      const a0 = h.center - spread / 2;
-      h.cl.ch.forEach((c, j) => {
-        if (!Number.isNaN(c.x)) return;
-        const a = a0 + spread * (j + 0.5) / h.cl.ch.length;
-        const cs = this.cardFor(c); // real card size, not the max estimate
-        let ringR = ringR0;
-        for (let attempt = 0; attempt < 6; attempt++) {
-          const x = Math.cos(a) * ringR, y = Math.sin(a) * ringR;
-          const hit = taken.some(p =>
-            Math.abs(x - p.x) < (cs.w + p.w) / 2 + GAP &&
-            Math.abs(y - p.y) < (cs.h + p.h) / 2 + GAP);
-          if (!hit) {
-            c.x = x; c.y = y;
-            taken.push({ x, y, w: cs.w, h: cs.h });
-            return;
-          }
-          ringR += h.fh + GAP; // safety net only
+      for (const o of h.cl.local) {
+        if (Number.isNaN(o.node.x)) {
+          o.node.x = h.hx + o.dx;
+          o.node.y = h.hy + o.dy;
+          placed = true;
         }
-        const x = Math.cos(a) * ringR, y = Math.sin(a) * ringR;
-        c.x = x; c.y = y;
-        taken.push({ x, y, w: cs.w, h: cs.h });
-      });
+      }
     }
 
     // Root exactly in the middle of the taiji.
