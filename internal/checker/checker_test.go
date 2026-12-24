@@ -384,3 +384,51 @@ func TestSchedulerExtraProviderIDCollision(t *testing.T) {
 	}
 	t.Fatal("manual node should win over extra provider with same ID")
 }
+
+func TestSchedulerAnyOKMultiAddress(t *testing.T) {
+	// One live address + one dead extra address: AnyOK must report Up,
+	// not Degraded (dual-endpoint rule would yellow it otherwise).
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+		}
+	}()
+	defer ln.Close()
+
+	st := store.New(60)
+	cfg := &config.Config{
+		Root:     config.Root{ID: "root", Name: "r"},
+		Settings: config.Settings{DefaultInterval: config.Duration{Duration: 30 * time.Millisecond}, Timeout: config.Duration{Duration: 500 * time.Millisecond}, DegradedMS: 500, FailThreshold: 1, HistoryPoints: 60},
+	}
+	c := New(func() *config.Config { return cfg }, st, 4)
+	c.tick = 5 * time.Millisecond
+	c.SetExtraProvider(func() []config.Node {
+		return []config.Node{{
+			ID: "dual-host", Name: "Dual", Parent: "group:xo", AnyOK: true,
+			Internal:  &config.Endpoint{Address: ln.Addr().String(), Check: config.Check{Type: "tcp"}},
+			ExtraAddr: []string{"127.0.0.1:1"}, // dead port
+		}}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.Run(ctx)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if snap, ok := st.Get("dual-host"); ok && snap.Status == store.Up {
+			return
+		} else if ok && snap.Status == store.Degraded {
+			t.Fatal("AnyOK host with one reachable address must be Up, not Degraded")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("expected AnyOK host Up")
+}

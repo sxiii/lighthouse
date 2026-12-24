@@ -139,6 +139,14 @@ func (a *App) DiscoveredProbeNodes() []config.Node {
 				Address: tcpAddress(it.node.Address),
 				Check:   config.Check{Type: "tcp"},
 			}
+			// Probe every address (IPv4 AND IPv6); the host is green when
+			// at least one of them answers. Display stays IPv4-preferred.
+			n.AnyOK = true
+			for _, a := range it.node.AllAddresses {
+				if a != it.node.Address {
+					n.ExtraAddr = append(n.ExtraAddr, tcpAddress(a))
+				}
+			}
 		default:
 			continue // nothing to probe
 		}

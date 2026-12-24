@@ -117,6 +117,10 @@ func TestXOFetch(t *testing.T) {
 			 "addresses":{"0":{"ip":"10.0.20.5"}}},
 			{"name_label":"db-01","power_state":"Halted",
 			 "addresses":{"0":"10.0.20.6"}},
+			{"id":"vm-dual","name_label":"dual-01","power_state":"Running",
+			 "addresses":{"0":{"ip":"fe80::dead:beef"},"1":{"ip":"10.0.20.7"}}},
+			{"id":"vm-v6","name_label":"v6-only","power_state":"Running",
+			 "addresses":{"0":{"ip":"fd00::42"}}},
 			{"id":42,"name_label":"numeric-id","power_state":"Running"}
 		]`))
 	}))
@@ -127,8 +131,8 @@ func TestXOFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(nodes) != 3 {
-		t.Fatalf("expected 3 VMs, got %d", len(nodes))
+	if len(nodes) != 5 {
+		t.Fatalf("expected 5 VMs, got %d", len(nodes))
 	}
 	if nodes[0].Address != "10.0.20.5" || nodes[0].PowerState != "Running" {
 		t.Errorf("unexpected vm1: %+v", nodes[0])
@@ -139,8 +143,19 @@ func TestXOFetch(t *testing.T) {
 	if nodes[1].ID != "xo:db-01" {
 		t.Errorf("vm without id should fall back to name_label, got %q", nodes[1].ID)
 	}
-	if nodes[2].ID != "xo:42" {
-		t.Errorf("numeric id not handled: %q", nodes[2].ID)
+	dual := nodes[2]
+	if dual.Address != "10.0.20.7" {
+		t.Errorf("dual-stack VM should display IPv4, got %q", dual.Address)
+	}
+	if len(dual.AllAddresses) != 2 || dual.AllAddresses[0] != "10.0.20.7" || dual.AllAddresses[1] != "fe80::dead:beef" {
+		t.Errorf("unexpected AllAddresses: %+v", dual.AllAddresses)
+	}
+	v6 := nodes[3]
+	if v6.Address != "fd00::42" || len(v6.AllAddresses) != 1 {
+		t.Errorf("IPv6-only VM should fall back to IPv6 for display, got %+v", v6)
+	}
+	if nodes[4].ID != "xo:42" {
+		t.Errorf("numeric id not handled: %q", nodes[4].ID)
 	}
 }
 

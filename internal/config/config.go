@@ -71,6 +71,10 @@ type Node struct {
 	Internal  *Endpoint `yaml:"internal"`
 	Interval  Duration  `yaml:"interval"`
 	Tags      []string  `yaml:"tags"`
+
+	// Ephemeral fields set by the discovery bridge (never from YAML):
+	AnyOK     bool     `yaml:"-"` // Up when ANY endpoint is reachable
+	ExtraAddr []string `yaml:"-"` // extra internal addresses (e.g. IPv6)
 }
 
 // Endpoint is one side of a node (external or internal).

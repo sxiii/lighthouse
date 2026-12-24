@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,12 +19,13 @@ import (
 
 // Node is a discovered service.
 type Node struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	URL        string `json:"url,omitempty"`     // external URL, if known
-	Address    string `json:"address,omitempty"` // internal address, if known
-	PowerState string `json:"power_state,omitempty"`
-	Source     string `json:"source"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	URL          string   `json:"url,omitempty"`           // external URL, if known
+	Address      string   `json:"address,omitempty"`       // primary internal address (IPv4 preferred) for display
+	AllAddresses []string `json:"all_addresses,omitempty"` // every IP of the host (IPv4 and IPv6)
+	PowerState   string   `json:"power_state,omitempty"`
+	Source       string   `json:"source"`
 }
 
 // Snapshot is one cached sync result.
@@ -373,25 +375,48 @@ func (c *XenOrchestra) Fetch(ctx context.Context) ([]Node, error) {
 		power, _ := vm["power_state"].(string)
 		n := Node{ID: "xo:" + id, Name: name, PowerState: power, Source: "xo"}
 		if addrs, ok := vm["addresses"].(map[string]any); ok {
-			n.Address = firstIP(addrs)
+			all := collectIPs(addrs)
+			n.AllAddresses = all
+			n.Address = preferIPv4(all)
 		}
 		nodes = append(nodes, n)
 	}
 	return nodes, nil
 }
 
-func firstIP(addrs map[string]any) string {
+// collectIPs gathers every valid IP (IPv4 and IPv6) from an XO addresses
+// map, de-duplicated and in stable (sorted) order.
+func collectIPs(addrs map[string]any) []string {
+	seen := make(map[string]bool)
+	var out []string
 	for _, v := range addrs {
 		switch a := v.(type) {
 		case string:
-			if isIPOrFails(a) {
-				return a
+			if isIPOrFails(a) && !seen[a] {
+				seen[a] = true
+				out = append(out, a)
 			}
 		case map[string]any:
-			if ip, ok := a["ip"].(string); ok && ip != "" {
-				return ip
+			if ip, ok := a["ip"].(string); ok && ip != "" && !seen[ip] {
+				seen[ip] = true
+				out = append(out, ip)
 			}
 		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// preferIPv4 picks the display address: the first IPv4 when present,
+// otherwise the first address of any family (IPv6 fallback).
+func preferIPv4(list []string) string {
+	for _, ip := range list {
+		if strings.Count(ip, ".") == 3 && !strings.Contains(ip, ":") {
+			return ip
+		}
+	}
+	if len(list) > 0 {
+		return list[0]
 	}
 	return ""
 }

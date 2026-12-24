@@ -218,6 +218,16 @@ func (c *Scheduler) probeNode(ctx context.Context, n *config.Node, timeout time.
 		wg.Add(1)
 		go one("internal", n.Internal)
 	}
+	// Extra addresses (e.g. a host's IPv6 alongside IPv4) are probed with
+	// the internal endpoint's check type.
+	if n.Internal != nil {
+		for _, ea := range n.ExtraAddr {
+			ep := *n.Internal
+			ep.Address = ea
+			wg.Add(1)
+			go one("internal", &ep)
+		}
+	}
 	wg.Wait()
 	return out
 }
@@ -267,6 +277,9 @@ func (c *Scheduler) decide(n *config.Node, outcomes []endpointOutcome, s config.
 			return prev, fails
 		}
 		return prev, fails
+	case n.AnyOK && okCount > 0:
+		// Multi-address host (IPv4+IPv6): any reachable address is green.
+		return store.Up, 0
 	case dual && okCount == 1:
 		// One of two endpoints failed.
 		return store.Degraded, 0
