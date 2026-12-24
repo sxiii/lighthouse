@@ -291,10 +291,12 @@ func (c *XenOrchestra) Fetch(ctx context.Context) ([]Node, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&vms); err != nil {
 		return nil, err
 	}
+	slog.Info("xo: fetched VMs", "objects", len(vms))
 	var nodes []Node
 	for _, vm := range vms {
 		id, _ := vm["id"].(string)
 		if id == "" {
+			slog.Debug("xo: VM without id, skipped", "keys", len(vm))
 			continue
 		}
 		name, _ := vm["name_label"].(string)

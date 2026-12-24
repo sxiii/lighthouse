@@ -301,6 +301,10 @@ async function tryAdminToken(token) {
   });
   if (resp.status !== 204) return false; // invalid -> public view, no message
   await enableAdmin();
+  // The initial SSE connected before the session cookie existed, so we are
+  // still subscribed to the public slice. Reconnect to get the admin slice
+  // (all nodes, discovered nodes, internal addresses).
+  connect();
   return true;
 }
 
