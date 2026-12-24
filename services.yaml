@@ -1,0 +1,37 @@
+root:
+  id: root
+  name: "SXIII's Services"
+
+settings:
+  default_interval: 60s
+  timeout: 5s
+  degraded_ms: 500
+  fail_threshold: 3
+  history_points: 60
+
+nodes:
+  - id: gitea
+    name: Gitea
+    parent: root
+    group: dev
+    public: true
+    link_style: solid
+    link_label: ""
+    external:
+      url: https://git.example.com
+      check: { type: http, expect_status: [200, 301, 302] }
+    internal:
+      address: 10.0.10.15:3000
+      check: { type: tcp }
+    interval: 60s
+    tags: [git]
+
+  - id: pihole
+    name: Pi-hole
+    parent: root
+    group: network
+    public: false
+    external:
+      url: http://pihole.example.net
+      check: { type: http, expect_status: [200] }
+    tags: [dns]
