@@ -13,16 +13,18 @@ const STATUS_COLORS = {
 };
 
 const CARD = {
-  padX: 18,
-  padY: 14,
-  lineH: 34,
-  lampR: 8,
-  lampGap: 16,
-  radius: 14,
+  padX: 20,
+  padY: 16,
+  lineH: 38,
+  lampR: 9,
+  lampGap: 18,
+  radius: 16,
 };
-// 18pt ≈ 24px: the name goes above that, domain/IP lines sit at 18pt.
-const FONT_NAME = '600 26px system-ui, sans-serif';
-const FONT_DIM = '24px ui-monospace, monospace';
+// Readability first: 20pt ≈ 27px on screen is the hard floor (see fitView).
+const FONT_NAME_PX = 30; // ~22.5pt
+const FONT_DIM_PX = 28;  // 21pt
+const FONT_NAME = `600 ${FONT_NAME_PX}px system-ui, sans-serif`;
+const FONT_DIM = `${FONT_DIM_PX}px ui-monospace, monospace`;
 
 export class MapView {
   /**
@@ -405,9 +407,12 @@ export class MapView {
       maxY = Math.max(maxY, n.y + card.h / 2);
     }
     const pad = 60;
-    // Readability floor: never zoom out below 0.5 so card text stays
-    // legible; oversized maps are pannable/zoomable from there.
-    const scale = Math.min(1.25, Math.max(0.5,
+    // Readability floor: the on-screen name must stay >= 20pt (~27px),
+    // i.e. scale >= 27/FONT_NAME_PX. If the map doesn't fit at that scale
+    // (e.g. 47 cards on the yin-yang rim), show it as large as readable
+    // and let the user pan/zoom for the rest.
+    const readable = 27 / FONT_NAME_PX;
+    const scale = Math.min(1.25, Math.max(readable,
       Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2))));
     this.cam = {
       scale,
