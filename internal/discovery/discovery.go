@@ -309,6 +309,19 @@ func (c *Coolify) fetchServiceDomain(ctx context.Context, uuid string) string {
 			return u
 		}
 	}
+	// Real-world Coolify nests the domain under the service's embedded
+	// applications: detail.applications[].fqdn (the service list itself
+	// carries no fqdn at all).
+	apps, _ := detail["applications"].([]any)
+	for _, item := range apps {
+		am, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if u := fqdnToURL(firstDomain(am["fqdn"])); u != "" {
+			return u
+		}
+	}
 	return ""
 }
 

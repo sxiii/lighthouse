@@ -58,10 +58,14 @@ func TestCoolifyDomains(t *testing.T) {
 		case "/api/v1/services":
 			_, _ = w.Write([]byte(`[
 				{"uuid":"s1","name":"InList","fqdn":"list.example.com"},
-				{"uuid":"s2","name":"InDetail"}
+				{"uuid":"s2","name":"InDetail"},
+				{"uuid":"s3","name":"ViaApps"}
 			]`))
 		case "/api/v1/services/s2":
 			_, _ = w.Write([]byte(`{"uuid":"s2","fqdn":null,"containers":[{"fqdn":"detail.example.com"}]}`))
+		case "/api/v1/services/s3":
+			// Real-world shape: domain only under embedded applications.
+			_, _ = w.Write([]byte(`{"uuid":"s3","fqdn":null,"applications":[{"name":"ViaApps","fqdn":"https://park.0x.no:8288"}]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -88,6 +92,9 @@ func TestCoolifyDomains(t *testing.T) {
 	}
 	if byID["coolify:s2"] != "https://detail.example.com" {
 		t.Errorf("service fqdn from detail: got %q", byID["coolify:s2"])
+	}
+	if byID["coolify:s3"] != "https://park.0x.no:8288" {
+		t.Errorf("service fqdn from embedded applications: got %q", byID["coolify:s3"])
 	}
 }
 
