@@ -302,7 +302,9 @@ export class MapView {
     // circle is then sized to contain both small circles.
     // Big gap toward the root, like in the user's sketch: the fan covers a
     // bit over half the circle, the empty half faces the middle.
-    const ARC = 2 * Math.PI - 1.2; // ~309° of fan, ~51° gap toward the root
+    // Full ring — the tightest possible fan. Root clearance is kept by the
+    // R margin below, not by an angular gap.
+    const ARC = 2 * Math.PI;
     // Compact "peacock fan" radius: each card needs room along the tangent,
     // which is its WIDTH at the top/bottom of the ring and its HEIGHT along
     // the sides. The ring is sized from the TOTAL footprint so the whole
@@ -316,12 +318,14 @@ export class MapView {
         const a = ARC * (j + 0.5) / n; // uniform slot angle (symmetric)
         return s + GAP + c.w * Math.abs(Math.sin(a)) + c.h * Math.abs(Math.cos(a));
       }, 0);
-      rC = Math.max(rC, sumFoot / ARC);
+      // 5% breathing room: the theoretical min (sum/ARC) makes wide pairs
+      // collide and cascade-push cards into the opposite ring.
+      rC = Math.max(rC, sumFoot / ARC * 1.05);
       fhMax = Math.max(fhMax, ...sizes.map(s => s.h));
     }
     rC += 30;
     // Tight but safe: hubs hug the root so everything fits one screen.
-    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 130));
+    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 90));
     this.yinyang = { R, rC };
 
     // Objects stay vertical: Coolify hub in the TOP small circle, Xen in
