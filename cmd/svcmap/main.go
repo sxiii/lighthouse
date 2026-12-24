@@ -33,6 +33,13 @@ usage:
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
+	// Auto-load .env from the working directory (real environment wins).
+	if n, err := config.LoadDotEnv(".env"); err != nil {
+		slog.Warn("cannot load .env", "err", err)
+	} else if n > 0 {
+		slog.Info("loaded .env", "variables", n)
+	}
+
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "healthcheck":

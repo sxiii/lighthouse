@@ -203,6 +203,7 @@ function buildSettings() {
   view.appendChild(nodeCard);
 
   ctx.registerNodeSelector?.(nodeSel);
+  buildDiscoveryCard(view);
 
   on(pauseBtn, 'click', async () => {
     const id = nodeSel.value;
@@ -222,6 +223,57 @@ function buildSettings() {
     if (!id || !nodeInterval.value) return;
     try { await api('PATCH', '/api/v1/nodes/' + encodeURIComponent(id), { interval: nodeInterval.value }); } catch (err) { addResult2(nodeCard, err.message); }
   });
+}
+
+// Discovery card: connector status + manual sync trigger.
+function buildDiscoveryCard(view) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = '<h3>Auto-discovery</h3>';
+  const status = document.createElement('p');
+  status.className = 'muted';
+  status.textContent = 'loading…';
+  const sync = document.createElement('button');
+  sync.textContent = 'Sync now';
+  const msg = document.createElement('p');
+  msg.className = 'msg muted';
+
+  async function refreshStatus() {
+    try {
+      const s = await api('GET', '/api/v1/discovery');
+      if (!s.enabled) {
+        status.textContent = 'not configured (set COOLIFY_URL/TOKEN or XO_URL/TOKEN)';
+        return;
+      }
+      const parts = [];
+      for (const src of ['coolify', 'xo']) {
+        const c = s[src];
+        if (!c) continue;
+        let txt = src + ': ' + (c.nodes ?? 0) + ' node(s)';
+        if (c.synced_at) txt += ', synced ' + new Date(c.synced_at * 1000).toLocaleTimeString();
+        if (c.last_error) txt += ', error: ' + c.last_error;
+        parts.push(txt);
+      }
+      status.textContent = parts.join(' · ') || 'no data yet';
+    } catch { status.textContent = 'status unavailable'; }
+  }
+
+  on(sync, 'click', async () => {
+    sync.disabled = true;
+    msg.textContent = 'syncing…';
+    try {
+      await api('POST', '/api/v1/discovery/sync');
+      msg.textContent = '';
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+    sync.disabled = false;
+    await refreshStatus();
+  });
+
+  card.append(status, sync, msg);
+  view.appendChild(card);
+  refreshStatus();
 }
 
 function addResult2(card, msg) {

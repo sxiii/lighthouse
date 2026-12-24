@@ -351,16 +351,25 @@ export class MapView {
     ctx.closePath();
   }
 
-  /** Smooth S-curve between two points: bend - line - bend. */
+  /** Smooth curve between two points: bend - line - bend. A minimum
+   *  sideways bulge is added so even axis-aligned connections bend. */
   edgeCurve(ctx, x1, y1, x2, y2) {
     const dx = x2 - x1, dy = y2 - y1;
+    const dist = Math.hypot(dx, dy) || 1;
+    // Perpendicular unit vector; bulge grows with distance, never < 16 px.
+    const bulge = Math.min(50, Math.max(16, dist * 0.15));
+    const nx = -dy / dist, ny = dx / dist;
+    let c1x, c1y, c2x, c2y;
     if (Math.abs(dy) >= Math.abs(dx)) {
-      // Vertical-dominant: control points pull along Y.
-      ctx.bezierCurveTo(x1, y1 + dy / 2, x2, y2 - dy / 2, x2, y2);
+      // Vertical-dominant: pull 45% along Y, bulge sideways.
+      c1x = x1 + nx * bulge; c1y = y1 + dy * 0.45;
+      c2x = x2 + nx * bulge; c2y = y2 - dy * 0.45;
     } else {
-      // Horizontal-dominant: control points pull along X.
-      ctx.bezierCurveTo(x1 + dx / 2, y1, x2 - dx / 2, y2, x2, y2);
+      // Horizontal-dominant: pull 45% along X, bulge sideways.
+      c1x = x1 + dx * 0.45; c1y = y1 + ny * bulge;
+      c2x = x2 - dx * 0.45; c2y = y2 + ny * bulge;
     }
+    ctx.bezierCurveTo(c1x, c1y, c2x, c2y, x2, y2);
   }
 
   draw() {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -106,6 +107,8 @@ func (m *Manager) syncOne(ctx context.Context, c Connector) {
 	nodes, err := c.Fetch(ctx)
 	if err != nil {
 		snap.LastError = err.Error()
+		slog.Warn("discovery sync failed, keeping last snapshot",
+			"source", c.Source(), "err", err)
 		// Keep the previous nodes in cache; only record the error.
 		if prev, _, perr := m.Cached(snap.Source); perr == nil {
 			snap.Nodes = prev
@@ -113,6 +116,7 @@ func (m *Manager) syncOne(ctx context.Context, c Connector) {
 	} else {
 		snap.Nodes = nodes
 		snap.LastError = ""
+		slog.Info("discovery sync done", "source", c.Source(), "nodes", len(nodes))
 	}
 	m.store(snap)
 }
