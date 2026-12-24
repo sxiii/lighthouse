@@ -3,10 +3,10 @@ root:
   name: "SXIII's Services"
 
 settings:
-  default_interval: 60s
-  timeout: 5s
+  default_interval: 90s   # full sweep every 90s; runs in parallel, ~seconds
+  timeout: 3s             # short: a sweep of 100 hosts finishes in ~3s worst case
   degraded_ms: 500
-  fail_threshold: 3
+  fail_threshold: 2   # 2 consecutive failed rounds (90s apart) => red
   history_points: 60
 
 nodes:
@@ -23,7 +23,6 @@ nodes:
     internal:
       address: 10.0.10.15:3000
       check: { type: tcp }
-    interval: 60s
     tags: [git]
 
   - id: pihole

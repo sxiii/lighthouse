@@ -102,7 +102,8 @@ export class TableView {
       msCell.className = 'ms-cell';
       tr.appendChild(msCell);
       const extCell = document.createElement('td');
-      extCell.textContent = n.external_url || '';
+      // Domain only — internal ports are never shown (services on 80/443).
+      extCell.textContent = String(n.external_url || '').replace(/^(https?:\/\/[^/:]+):\d+(\/|$)/i, '$1$2');
       tr.appendChild(extCell);
       if (this.admin) {
         const intCell = document.createElement('td');

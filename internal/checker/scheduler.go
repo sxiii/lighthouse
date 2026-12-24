@@ -12,8 +12,10 @@ import (
 	"svcmap/internal/store"
 )
 
-// DefaultWorkers is the worker pool size.
-const DefaultWorkers = 20
+// DefaultWorkers is the worker pool size. Big enough that a full sweep of
+// ~100 nodes runs in parallel (each check also spawns per-endpoint goroutines
+// with a short timeout), so the whole map refreshes in a few seconds.
+const DefaultWorkers = 96
 
 // Scheduler runs periodic checks for all config nodes with a bounded
 // worker pool and per-node start jitter.
@@ -45,7 +47,7 @@ func New(cfgFn func() *config.Config, st *store.Store, workers int) *Scheduler {
 		st:      st,
 		workers: workers,
 		tick:    time.Second,
-		jobs:    make(chan func(), workers*2),
+		jobs:    make(chan func(), workers*4),
 		next:    make(map[string]time.Time),
 		fails:   make(map[string]int),
 		paused:  make(map[string]bool),
@@ -130,8 +132,14 @@ func (c *Scheduler) schedule(ctx context.Context, now time.Time) {
 		c.mu.Lock()
 		nxt, ok := c.next[n.ID]
 		if !ok {
-			// Start jitter: spread first checks across one interval.
-			c.next[n.ID] = now.Add(time.Duration(rand.Int63n(int64(interval)) + 1))
+			// Start stagger: all nodes get their FIRST check almost
+			// immediately (spread over ≤3s) so the whole map turns green or
+			// red within seconds of startup — not spread over one interval.
+			stagger := interval
+			if max := 3 * time.Second; stagger > max {
+				stagger = max
+			}
+			c.next[n.ID] = now.Add(time.Duration(rand.Int63n(int64(stagger)) + 1))
 			c.mu.Unlock()
 			continue
 		}

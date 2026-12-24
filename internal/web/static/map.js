@@ -32,14 +32,20 @@ const FONT_DIM = `${FONT_DIM_PX}px ui-monospace, monospace`;
 const YIN_FONT_NAME_PX = 32; // uniform for every rim card; no truncation
 const YIN_FONT_NAME = `600 ${YIN_FONT_NAME_PX}px system-ui, sans-serif`;
 
-/** 'https://host/path' -> 'host' */
+/** 'https://host:port/path' -> 'host' (ports stripped: services live on
+ *  80/443, so a displayed domain never carries an internal port). */
 function hostOf(url) {
-  return String(url).replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  return String(url).replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
 }
 
 /** Bare ip[:port] -> clickable http URL; existing schemes pass through. */
 function httpLink(addr) {
   return /^https?:\/\//.test(addr) ? addr : 'http://' + addr;
+}
+
+/** 'https://host:port/...' -> 'https://host/...' (drop non-default port). */
+function stripPort(url) {
+  return String(url).replace(/^(https?:\/\/[^/:]+):\d+(\/|$)/i, '$1$2');
 }
 
 export class MapView {
@@ -686,11 +692,12 @@ export class MapView {
     // Platform instance (Coolify/Xen group cards): domain as a link plus
     // the polling address underneath.
     if (n.platform_url) {
-      lines.push({ text: hostOf(n.platform_url), style: 'link', href: n.platform_url });
+      lines.push({ text: hostOf(n.platform_url), style: 'link', href: stripPort(n.platform_url) });
       lines.push({ text: n.platform_url, style: 'dim' });
     }
     if (n.external_url) {
-      lines.push({ text: hostOf(n.external_url), style: 'link', href: n.external_url });
+      // Domain only, no internal port (services are behind 80/443).
+      lines.push({ text: hostOf(n.external_url), style: 'link', href: stripPort(n.external_url) });
     }
     if (n.internal_address) {
       // IPv4 blocks are clickable too: open http://<ip[:port]> in a new tab.

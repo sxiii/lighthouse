@@ -251,7 +251,7 @@ function renderDetails(id) {
   const ep = $('#details-endpoints');
   if (state.admin) {
     const lines = [];
-    if (n.external_url) lines.push('external: ' + n.external_url);
+    if (n.external_url) lines.push('external: ' + n.external_url.replace(/^(https?:\/\/[^/:]+):\d+(\/|$)/i, '$1$2'));
     if (n.internal_address) lines.push('internal: ' + n.internal_address);
     if (n.interval) lines.push('interval: ' + n.interval);
     ep.textContent = lines.join('\n');
