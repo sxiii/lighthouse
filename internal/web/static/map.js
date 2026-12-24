@@ -29,11 +29,11 @@ const FONT_DIM = `${FONT_DIM_PX}px ui-monospace, monospace`;
 // Yin-Yang uses a smaller name font: cards shrink proportionally, so the
 // rings (and all distances) contract too. At typical fit scales this still
 // renders ~20pt+ on screen.
-const YIN_FONT_NAME_PX = 28;
-// Cap on a yin-yang card's text width: longer names shrink their font so a
-// few long VM names can't blow up the whole ring (keeps both rings equal).
-const YIN_MAX_TEXT_W = 220;
-const YIN_MIN_FONT_PX = 15;
+const YIN_FONT_NAME_PX = 32;
+// Cap on a yin-yang card's text width. ALL rim cards share ONE font size;
+// overly long names are truncated with an ellipsis so no single card can
+// blow up its ring — both circles stay small and equal in density.
+const YIN_MAX_TEXT_W = 230;
 const YIN_FONT_NAME = `600 ${YIN_FONT_NAME_PX}px system-ui, sans-serif`;
 
 export class MapView {
@@ -676,12 +676,16 @@ export class MapView {
       meas.font = this.fontFor(ln.style);
       textW = Math.max(textW, Math.ceil(meas.measureText(ln.text).width));
     }
-    // Compact rim cards: cap text width by shrinking the font per card.
+    // Compact rim cards: ONE uniform font size; long names get an ellipsis.
     let nameFont = this.fontFor('name');
     if (compact && textW > YIN_MAX_TEXT_W) {
-      const px = Math.max(YIN_MIN_FONT_PX, Math.floor(YIN_FONT_NAME_PX * YIN_MAX_TEXT_W / textW));
-      nameFont = `600 ${px}px system-ui, sans-serif`;
+      let txt = lines[0].text;
       meas.font = nameFont;
+      while (txt.length > 4) {
+        txt = txt.slice(0, -1);
+        if (Math.ceil(meas.measureText(txt + '…').width) <= YIN_MAX_TEXT_W) break;
+      }
+      lines[0] = { text: txt + '…', style: 'name' };
       textW = Math.ceil(meas.measureText(lines[0].text).width);
     }
     const M = this.cardMetrics();
