@@ -250,7 +250,7 @@ export class MapView {
     const w = this.canvas.width / this.dpr, h = this.canvas.height / this.dpr;
     const wx = (px - w / 2) / this.cam.scale + this.cam.x;
     const wy = (py - h / 2) / this.cam.scale + this.cam.y;
-    const r = NODE_R + 4;
+    const r = NODE_R * 2 + 4; // cloud silhouette is wider than a circle
     for (let i = this.nodes.length - 1; i >= 0; i--) {
       const n = this.nodes[i];
       const dx = n.x - wx, dy = n.y - wy;
@@ -339,24 +339,41 @@ export class MapView {
     }
     ctx.setLineDash([]);
 
-    // Nodes.
+    // Nodes: clouds.
     ctx.textAlign = 'left';
     for (const n of this.nodes) {
       const st = this.statuses.get(n.id);
       const code = st ? st.status : 0;
-      ctx.fillStyle = STATUS_COLORS[code] || STATUS_COLORS[0];
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, n.id === rootId ? NODE_R + 3 : NODE_R, 0, 2 * Math.PI);
-      ctx.fill();
+      const color = STATUS_COLORS[code] || STATUS_COLORS[0];
+      const r = n.id === rootId ? NODE_R + 3 : NODE_R;
       if (n.id === this.selected) {
-        ctx.strokeStyle = '#58a6ff';
-        ctx.lineWidth = 2 / this.cam.scale;
-        ctx.stroke();
+        // Accent halo: enlarged cloud behind the status-colored one.
+        this.cloudPath(ctx, n.x, n.y + r * 0.15, r * 1.28);
+        ctx.fillStyle = '#58a6ff';
+        ctx.fill();
       }
+      this.cloudPath(ctx, n.x, n.y + r * 0.15, r);
+      ctx.fillStyle = color;
+      ctx.fill();
       const img = this.textFor(n);
-      ctx.drawImage(img, n.x + NODE_R + 6, n.y - 8, img.width / (this.dpr || 1), img.height / (this.dpr || 1));
+      ctx.drawImage(img, n.x + r * 2.1, n.y - 8, img.width / (this.dpr || 1), img.height / (this.dpr || 1));
     }
     ctx.restore();
+  }
+
+  /**
+   * Cloud silhouette: several overlapping circles in one path. With the
+   * default nonzero winding they fill as a union — no interior edges.
+   * Bumps on top, flatter bottom, centered slightly below (x, y).
+   */
+  cloudPath(ctx, x, y, r) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);                              // body
+    ctx.arc(x - r * 0.95, y + r * 0.28, r * 0.68, 0, 2 * Math.PI); // left lobe
+    ctx.arc(x + r * 0.95, y + r * 0.28, r * 0.68, 0, 2 * Math.PI); // right lobe
+    ctx.arc(x - r * 0.38, y - r * 0.55, r * 0.62, 0, 2 * Math.PI); // top-left bump
+    ctx.arc(x + r * 0.42, y - r * 0.5, r * 0.58, 0, 2 * Math.PI);  // top-right bump
+    ctx.closePath();
   }
 
   destroy() {
