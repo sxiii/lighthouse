@@ -29,7 +29,11 @@ const FONT_DIM = `${FONT_DIM_PX}px ui-monospace, monospace`;
 // Yin-Yang uses a smaller name font: cards shrink proportionally, so the
 // rings (and all distances) contract too. At typical fit scales this still
 // renders ~20pt+ on screen.
-const YIN_FONT_NAME_PX = 24;
+const YIN_FONT_NAME_PX = 28;
+// Cap on a yin-yang card's text width: longer names shrink their font so a
+// few long VM names can't blow up the whole ring (keeps both rings equal).
+const YIN_MAX_TEXT_W = 220;
+const YIN_MIN_FONT_PX = 15;
 const YIN_FONT_NAME = `600 ${YIN_FONT_NAME_PX}px system-ui, sans-serif`;
 
 export class MapView {
@@ -323,18 +327,18 @@ export class MapView {
         const a = ARC * (j + 0.5) / n; // uniform slot angle (symmetric)
         return s + GAP + c.w * Math.abs(Math.sin(a)) + c.h * Math.abs(Math.cos(a));
       }, 0);
-      // 5% breathing room: the theoretical min (sum/ARC) makes wide pairs
-      // collide and cascade-push cards into the opposite ring. Each ring is
-      // sized for ITS OWN cards, so both fans have equal density.
-      cl.rC = sumFoot / ARC * 1.05 + 30;
+      // 2% breathing room: the theoretical min (sum/ARC) makes wide pairs
+      // collide. Each ring is sized for ITS OWN cards, so both fans have
+      // equal density; tighter padding keeps the rings small.
+      cl.rC = sumFoot / ARC * 1.02 + 18;
       fhMax = Math.max(fhMax, ...sizes.map(s => s.h));
     }
     // Hub distance per cluster: the innermost ring cards sit ~1 card-height
     // from the central node. Big enclosing circle (containment reference).
     let R = 0;
     for (const cl of clusters) {
-      const H = cl.rC + fhMax / 2 + 45;
-      R = Math.max(R, H + cl.rC + fhMax / 2 + 60);
+      const H = cl.rC + fhMax / 2 + 35;
+      R = Math.max(R, H + cl.rC + fhMax / 2 + 50);
     }
     R = Math.min(3400, R);
     const rC = Math.max(...clusters.map(c => c.rC));
@@ -343,8 +347,8 @@ export class MapView {
     // Horizontal taiji: Coolify hub LEFT, Xen hub RIGHT. Both fans face the
     // CENTER: the angular gap points inward, toward the root.
     const dots = [
-      { cl: clusters[0], x: -(clusters[0].rC + fhMax / 2 + 45), y: 0, gap: 0 },          // gap faces right (toward center)
-      { cl: clusters[1], x: +(clusters[1].rC + fhMax / 2 + 45), y: 0, gap: Math.PI },    // gap faces left (toward center)
+      { cl: clusters[0], x: -(clusters[0].rC + fhMax / 2 + 35), y: 0, gap: 0 },          // gap faces right (toward center)
+      { cl: clusters[1], x: +(clusters[1].rC + fhMax / 2 + 35), y: 0, gap: Math.PI },    // gap faces left (toward center)
     ];
     this.yinyang.dots = dots.map(d => ({ x: d.x, y: d.y, r: d.cl.rC }));
 
@@ -455,7 +459,7 @@ export class MapView {
     // and let the user pan/zoom for the rest.
     // Readability floor applies ONLY to yin-yang (its rim is huge); tree and
     // circles must show everything at once, however small that gets.
-    const readable = this.mode === 'yinyang' ? 22 / YIN_FONT_NAME_PX : 0;
+    const readable = this.mode === 'yinyang' ? 0.9 : 0;
     const scale = Math.min(1.25, Math.max(readable,
       Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2))));
     this.cam = {
@@ -650,6 +654,14 @@ export class MapView {
   }
 
   /** Offscreen card image (text only; lamp drawn live). Cached per node. */
+  /** Card metrics; yin-yang uses tighter padding so the rings stay compact. */
+  cardMetrics() {
+    if (this.mode === 'yinyang') {
+      return { padX: 13, padY: 10, lineH: 30, lampR: 8, lampGap: 10, radius: CARD.radius };
+    }
+    return CARD;
+  }
+
   cardFor(n) {
     // The yin-yang rim shows name-only cards so the circle stays compact.
     const compact = this.mode === 'yinyang';
@@ -664,9 +676,18 @@ export class MapView {
       meas.font = this.fontFor(ln.style);
       textW = Math.max(textW, Math.ceil(meas.measureText(ln.text).width));
     }
-    const lampW = CARD.lampR * 2 + CARD.lampGap;
-    const w = CARD.padX * 2 + textW + lampW;
-    const h = CARD.padY * 2 + lines.length * CARD.lineH;
+    // Compact rim cards: cap text width by shrinking the font per card.
+    let nameFont = this.fontFor('name');
+    if (compact && textW > YIN_MAX_TEXT_W) {
+      const px = Math.max(YIN_MIN_FONT_PX, Math.floor(YIN_FONT_NAME_PX * YIN_MAX_TEXT_W / textW));
+      nameFont = `600 ${px}px system-ui, sans-serif`;
+      meas.font = nameFont;
+      textW = Math.ceil(meas.measureText(lines[0].text).width);
+    }
+    const M = this.cardMetrics();
+    const lampW = M.lampR * 2 + M.lampGap;
+    const w = M.padX * 2 + textW + lampW;
+    const h = M.padY * 2 + lines.length * M.lineH;
 
     const img = document.createElement('canvas');
     img.width = Math.ceil(w * dpr);
@@ -675,10 +696,10 @@ export class MapView {
     g.scale(dpr, dpr);
     g.textBaseline = 'middle';
     lines.forEach((ln, i) => {
-      const y = CARD.padY + i * CARD.lineH + CARD.lineH / 2;
-      g.font = this.fontFor(ln.style);
+      const y = M.padY + i * M.lineH + M.lineH / 2;
+      g.font = (compact && ln.style === 'name') ? nameFont : this.fontFor(ln.style);
       g.fillStyle = ln.style === 'name' ? '#e6edf3' : '#8b949e';
-      g.fillText(ln.text, CARD.padX, y);
+      g.fillText(ln.text, M.padX, y);
     });
     cached = { img, w, h };
     this.cardCache.set(key, cached);
@@ -786,15 +807,16 @@ export class MapView {
       ctx.drawImage(card.img, x, y, card.w, card.h);
 
       // Status lamp (top-right).
-      const lx = x + card.w - CARD.padX - CARD.lampR;
-      const ly = y + CARD.padY + CARD.lampR;
+      const M = this.cardMetrics();
+      const lx = x + card.w - M.padX - M.lampR;
+      const ly = y + M.padY + M.lampR;
       ctx.beginPath();
-      ctx.arc(lx, ly, CARD.lampR, 0, 2 * Math.PI);
+      ctx.arc(lx, ly, M.lampR, 0, 2 * Math.PI);
       ctx.fillStyle = color;
       ctx.fill();
       // Subtle ring for readability on the dark card.
       ctx.beginPath();
-      ctx.arc(lx, ly, CARD.lampR + 1.5, 0, 2 * Math.PI);
+      ctx.arc(lx, ly, M.lampR + 1.5, 0, 2 * Math.PI);
       ctx.strokeStyle = 'rgba(255,255,255,0.15)';
       ctx.lineWidth = 1 / this.cam.scale;
       ctx.stroke();
