@@ -161,7 +161,9 @@ func (a *App) RunPublisher(ctx context.Context) {
 			}
 
 			if len(adminN) > 0 {
-				a.adminHub.Publish("delta", mustJSON(deltaEvent{T: now.Unix(), N: adminN}))
+				payload := mustJSON(deltaEvent{T: now.Unix(), N: adminN})
+				a.adminHub.Publish("delta", payload)
+				a.clientHub.Publish("delta", payload)
 			}
 			if len(pubN) > 0 {
 				a.pubHub.Publish("delta", mustJSON(deltaEvent{T: now.Unix(), N: pubN}))

@@ -42,15 +42,16 @@ const (
 
 // App owns the HTTP handler and shared state.
 type App struct {
-	cfgFn    func() *config.Config
-	st       *store.Store
-	database *sql.DB
-	sessions *auth.Sessions
-	tokens   *auth.Tokens
-	sched    *checker.Scheduler
-	disc     *discovery.Manager
-	pubHub   *hub.Hub
-	adminHub *hub.Hub
+	cfgFn     func() *config.Config
+	st        *store.Store
+	database  *sql.DB
+	sessions  *auth.Sessions
+	tokens    *auth.Tokens
+	sched     *checker.Scheduler
+	disc      *discovery.Manager
+	pubHub    *hub.Hub
+	adminHub  *hub.Hub
+	clientHub *hub.Hub
 
 	sessionLimiter *auth.Limiter // 5/min per IP
 	probeLimiter   *auth.Limiter // 10/min per IP
@@ -85,6 +86,7 @@ func New(p Params) *App {
 		disc:           p.Discovery,
 		pubHub:         hub.New(sseMaxClients),
 		adminHub:       hub.New(sseMaxClients),
+		clientHub:      hub.New(sseMaxClients),
 		sessionLimiter: auth.NewLimiter(5, time.Minute),
 		probeLimiter:   auth.NewLimiter(10, time.Minute),
 		publicLimiter:  auth.NewLimiter(120, time.Minute),
@@ -112,6 +114,13 @@ func (a *App) Handler() http.Handler {
 	a.route(mux, "GET /api/v1/export", RoleAdmin, a.handleExport)
 	a.route(mux, "GET /api/v1/discovery", RoleAdmin, a.handleDiscoveryStatus)
 	a.route(mux, "POST /api/v1/discovery/sync", RoleAdmin, a.handleDiscoverySync)
+	// Stage 7: client access tokens (issue/revoke via admin API).
+	a.route(mux, "GET /api/v1/access-tokens", RoleAdmin, a.handleListTokens)
+	a.route(mux, "POST /api/v1/access-tokens", RoleAdmin, a.handleIssueToken)
+	a.route(mux, "DELETE /api/v1/access-tokens/{hash}", RoleAdmin, a.handleRevokeToken)
+	// Client views: public role, token-authenticated inside the handlers.
+	mux.HandleFunc("GET /c/{token}", a.handleClientTopology)
+	mux.HandleFunc("GET /c/{token}/stream", a.handleClientStream)
 
 	return securityHeaders(mux)
 }

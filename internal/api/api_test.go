@@ -44,6 +44,10 @@ func newTestEnv(t *testing.T) *testEnv {
 				Internal: &config.Endpoint{Address: "10.0.10.1:80", Check: config.Check{Type: "tcp"}},
 				Tags:     []string{"infra"},
 			},
+			{
+				ID: "app", Name: "Internal App", Parent: "router",
+				External: &config.Endpoint{URL: "https://app.example.net", Check: config.Check{Type: "http"}},
+			},
 		},
 	}
 	st := store.New(60)
@@ -476,6 +480,12 @@ func TestSSEPublicSnapshotAndDelta(t *testing.T) {
 		}
 	}
 	t.Fatal("no delta event within 4s")
+}
+
+type bufReader struct{ r *bufio.Reader }
+
+func newBufReader(rc io.ReadCloser) bufReader {
+	return bufReader{r: bufio.NewReader(rc)}
 }
 
 type sseEvent struct {

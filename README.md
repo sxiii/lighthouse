@@ -64,6 +64,24 @@ docker compose up -d --build
 - Лимиты по ТЗ: ≤50 МБ RAM и <1% CPU на 100 узлов / 60s интервал;
   compose ставит `mem_limit: 64m`.
 
+## Клиентский доступ (stage 7)
+
+Админ может выдавать scope-токены для частичного доступа к карте:
+
+```sh
+# выдача (сырой токен показывается один раз, хранится только SHA-256)
+curl -X POST http://host/api/v1/access-tokens \
+  -H "Cookie: svcmap_sess=..." -H 'Content-Type: application/json' \
+  -d '{"label":"guest","node_ids":["gitea"],"ttl_hours":24}'
+
+# клиентский доступ
+curl http://host/c/<TOKEN>            # топология только из scope (+ предки-заглушки)
+curl -N http://host/c/<TOKEN>/stream # SSE, отфильтрованный по scope
+```
+
+Токен никогда не получает ничего вне своего scope, включая SSE-дельты.
+Отзыв: `DELETE /api/v1/access-tokens/<hash>`.
+
 ## Тесты
 
 ```sh
