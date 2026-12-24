@@ -110,7 +110,12 @@ export class MapView {
       rings.get(d).push(n);
     }
     for (const [d, group] of rings) {
-      const radius = 120 + d * 220; // cards are wide; generous spacing
+      // Ring radius must fit every card with a gap: circumference has to be
+      // at least n * (estimated card footprint). Otherwise dense rings
+      // (e.g. 26 Coolify services) overlap each other.
+      const footprint = 260; // ~card width (name+domain+IP+label) plus gap
+      const fitR = (group.length * footprint) / (2 * Math.PI);
+      const radius = Math.max(120 + d * 220, fitR);
       group.forEach((n, i) => {
         const angle = (2 * Math.PI * i) / group.length + d * 0.7;
         n.x = Math.cos(angle) * radius;

@@ -114,7 +114,7 @@ function pushStatuses() {
 // ---------- views ----------
 
 const map = new MapView($('#map-canvas'), {
-  layoutKey: 'svcmap:v1:public:layout',
+  layoutKey: 'svcmap:v2:public:layout',
   onNodeClick: id => openDetails(id),
 });
 
@@ -123,6 +123,17 @@ const table = new TableView($('#table-wrap'), {
 });
 
 $('#reset-layout').addEventListener('click', () => map.resetLayout());
+
+// Force refresh: revalidate every static asset through the network
+// (cache: 'reload' bypasses the browser cache), then reload the page.
+$('#force-refresh').addEventListener('click', async () => {
+  const btn = $('#force-refresh');
+  btn.disabled = true;
+  for (const u of ['/style.css', '/app.js', '/map.js', '/table.js', '/admin.js', '/admin.css']) {
+    try { await fetch(u, { cache: 'reload' }); } catch { /* offline: just reload */ }
+  }
+  location.reload();
+});
 
 const VIEWS = ['map', 'table', 'tools', 'settings'];
 
@@ -324,7 +335,7 @@ async function tryAdminToken(token) {
 
 export async function enableAdmin() {
   state.admin = true;
-  map.opts.layoutKey = 'svcmap:v1:admin:layout';
+  map.opts.layoutKey = 'svcmap:v2:admin:layout';
   map.reloadLayout();
   const tabs = $('#tabs');
   for (const name of ['tools', 'settings']) {
