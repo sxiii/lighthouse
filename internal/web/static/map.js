@@ -297,35 +297,26 @@ export class MapView {
     // circle is then sized to contain both small circles.
     // Big gap toward the root, like in the user's sketch: the fan covers a
     // bit over half the circle, the empty half faces the middle.
-    const ARC = 2 * Math.PI - 2.0; // ~236° of ring, ~124° gap
+    const ARC = 2 * Math.PI - 1.2; // ~309° of fan, ~51° gap toward the root
     // Compact "peacock fan" radius: each card needs room along the tangent,
     // which is its WIDTH at the top/bottom of the ring and its HEIGHT along
-    // the sides. Size the ring from the AVERAGE footprint so the fan is dense
-    // (a collision pass still fixes any local squeeze).
+    // the sides. The ring is sized from the TOTAL footprint so the whole
+    // picture stays small (one screen, big text); a collision pass is the
+    // safety net for the odd wide pair.
     let rC = 0, fhMax = 0;
     for (const cl of clusters) {
       const sizes = cl.ch.map(c => this.cardFor(c));
       const n = sizes.length;
-      const theta = ARC / n; // angular slot per card
-      // Tangential footprint per card: width at the top/bottom of the ring,
-      // height along the sides. The ring must fit the WIDEST adjacent pair,
-      // so uniform spacing never needs a collision push-out.
-      const foot = sizes.map((c, j) => {
+      const sumFoot = sizes.reduce((s, c, j) => {
         const a = ARC * (j + 0.5) / n; // uniform slot angle (symmetric)
-        return GAP + c.w * Math.abs(Math.sin(a)) + c.h * Math.abs(Math.cos(a));
-      });
-      let maxPair = 0;
-      for (let j = 0; j < n; j++) {
-        const pair = (foot[j] + foot[(j + 1) % n]) / 2;
-        maxPair = Math.max(maxPair, pair);
-      }
-      rC = Math.max(rC, maxPair / theta);
+        return s + GAP + c.w * Math.abs(Math.sin(a)) + c.h * Math.abs(Math.cos(a));
+      }, 0);
+      rC = Math.max(rC, sumFoot / ARC);
       fhMax = Math.max(fhMax, ...sizes.map(s => s.h));
     }
-    rC += 50;
-    // Extra margin so the collision push-out (r += 10 per attempt) stays
-    // inside the big circle.
-    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 200));
+    rC += 30;
+    // Tight but safe: hubs hug the root so everything fits one screen.
+    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 130));
     this.yinyang = { R, rC };
 
     // Objects stay vertical: Coolify hub in the TOP small circle, Xen in
