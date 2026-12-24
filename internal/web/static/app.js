@@ -58,10 +58,60 @@ function applyTopology(topo) {
   state.nodes = topo.nodes || [];
   state.byId = new Map(state.nodes.map(n => [n.id, n]));
   $('#root-name').textContent = topo.root.name || 'Service Map';
-  map.setTopology(topo.root, state.nodes);
-  table.setTopology(topo.root, state.nodes);
   fillGroups();
+  applyViewFilter(true);
   pushStatuses();
+}
+
+// ---------- global status filter (applies to Map AND Table) ----------
+
+let statusFilter = '1'; // default: only green (Up) hosts
+let lastVisKey = '';
+
+function statusOf(n) {
+  const st = state.statuses.get(n.id);
+  return st ? st.status : (n.status || 0);
+}
+
+function passFilter(n) {
+  if (!statusFilter) return true; // 'All statuses'
+  return statusOf(n) === Number(statusFilter);
+}
+
+/**
+ * Push the filtered node set into both views. Group cards survive while they
+ * still have visible children; orphans are re-parented to the root so the
+ * tree stays connected.
+ */
+function applyViewFilter(force) {
+  const root = state.root;
+  if (!root) return;
+  const visSet = new Set();
+  for (const n of state.nodes) {
+    if (passFilter(n)) visSet.add(n.id);
+  }
+  const kidsByParent = new Map();
+  for (const n of state.nodes) {
+    const p = n.parent || root.id;
+    if (!kidsByParent.has(p)) kidsByParent.set(p, []);
+    kidsByParent.get(p).push(n);
+  }
+  const out = [];
+  for (const n of state.nodes) {
+    if (!visSet.has(n.id)) continue;
+    if (String(n.id).startsWith('group:') && !(kidsByParent.get(n.id) || []).some(k => visSet.has(k.id))) {
+      continue; // drop empty groups
+    }
+    out.push(n);
+  }
+  const outSet = new Set(out.map(n => n.id));
+  const view = out.map(n => {
+    const p = n.parent || root.id;
+    return p !== root.id && !outSet.has(p) ? { ...n, parent: root.id } : n;
+  });
+  lastVisKey = view.map(n => n.id).join(',');
+  map.setTopology(root, view);
+  table.setTopology(root, view);
 }
 
 function applyDelta(delta) {
@@ -75,6 +125,9 @@ function applyDelta(delta) {
   table.updateStatuses(state.statuses);
   table.rememberStatuses(state.statuses);
   table.applyFilter();
+  // Re-filter views when a status change flips a node in/out of the filter.
+  const key = state.nodes.filter(passFilter).map(n => n.id).join(',');
+  if (key !== lastVisKey) applyViewFilter();
   if (selected) renderDetails(selected);
 }
 
@@ -207,8 +260,20 @@ function fillGroups() {
 }
 
 $('#search').addEventListener('input', e => table.setFilter({ search: e.target.value }));
-$('#filter-status').addEventListener('change', e => table.setFilter({ status: e.target.value }));
 $('#filter-group').addEventListener('change', e => table.setFilter({ group: e.target.value }));
+$('#status-filter').addEventListener('change', e => {
+  statusFilter = e.target.value;
+  lastVisKey = ''; // force re-apply
+  applyViewFilter();
+});
+
+// Repoll: ask the server to re-check every host right now (admin only).
+$('#repoll').addEventListener('click', async () => {
+  const btn = $('#repoll');
+  btn.disabled = true;
+  try { await fetch('/api/v1/repoll', { method: 'POST' }); } catch { /* offline */ }
+  setTimeout(() => { btn.disabled = false; }, 5000);
+});
 
 // ---------- details panel ----------
 
@@ -348,6 +413,8 @@ async function tryAdminToken(token) {
 
 export async function enableAdmin() {
   state.admin = true;
+  const rb = $('#repoll');
+  if (rb) rb.hidden = false; // re-poll is an admin action
   map.opts.layoutKey = 'svcmap:v17:admin:layout';
   map.reloadLayout();
   const tabs = $('#tabs');

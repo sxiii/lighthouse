@@ -35,6 +35,15 @@ func (a *App) handleDiscoverySync(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(a.disc.Status())
 }
 
+// handleRepoll forces an immediate full re-poll of every monitored node;
+// results stream to clients over SSE within a couple of seconds.
+func (a *App) handleRepoll(w http.ResponseWriter, _ *http.Request) {
+	if a.sched != nil {
+		a.sched.ForceRepoll()
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // discItem is one deduplicated discovered node with its source platform.
 type discItem struct {
 	src  string

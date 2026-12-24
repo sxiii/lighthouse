@@ -117,6 +117,7 @@ func (a *App) Handler() http.Handler {
 	a.route(mux, "GET /api/v1/export", RoleAdmin, a.handleExport)
 	a.route(mux, "GET /api/v1/discovery", RoleAdmin, a.handleDiscoveryStatus)
 	a.route(mux, "POST /api/v1/discovery/sync", RoleAdmin, a.handleDiscoverySync)
+	a.route(mux, "POST /api/v1/repoll", RoleAdmin, a.handleRepoll)
 	// Stage 7: client access tokens (issue/revoke via admin API).
 	a.route(mux, "GET /api/v1/access-tokens", RoleAdmin, a.handleListTokens)
 	a.route(mux, "POST /api/v1/access-tokens", RoleAdmin, a.handleIssueToken)

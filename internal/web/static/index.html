@@ -18,6 +18,13 @@
     <button data-mode="circles" class="tab" title="Circles layout">&#x25CC; Circles</button>
     <button data-mode="yinyang" class="tab" title="Yin &amp; Yang layout">&#x262F; Yin-Yang</button>
   </div>
+  <select id="status-filter" title="Status filter (applies to all views)">
+    <option value="1" selected>&#x1F7E2; Up</option>
+    <option value="3">&#x1F534; Down</option>
+    <option value="2">&#x1F7E1; Degraded</option>
+    <option value="">All statuses</option>
+  </select>
+  <button id="repoll" class="ghost" title="Force re-poll all hosts now" hidden>&#x21bb; Repoll</button>
   <button id="force-refresh" class="ghost" title="Force reload (bypasses browser cache)">&#x21bb; Refresh</button>
   <span id="conn" class="conn" title="connection status"></span>
 </header>
@@ -37,13 +44,7 @@
   <section id="view-table" class="view" hidden>
     <div id="table-controls">
       <input id="search" type="search" placeholder="Search…">
-      <select id="filter-status">
-        <option value="">All statuses</option>
-        <option value="1">up</option>
-        <option value="2">degraded</option>
-        <option value="3">down</option>
-        <option value="0">unknown</option>
-      </select>
+
       <select id="filter-group"><option value="">All groups</option></select>
     </div>
     <div id="table-wrap"></div>

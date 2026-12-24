@@ -358,6 +358,16 @@ func ProbeEndpoint(ctx context.Context, ep *config.Endpoint, timeout time.Durati
 	return res
 }
 
+// ForceRepoll resets every node's next-check time so the next tick (<=1s)
+// re-polls ALL nodes immediately, in parallel.
+func (c *Scheduler) ForceRepoll() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id := range c.next {
+		c.next[id] = time.Time{}
+	}
+}
+
 // SetPaused pauses or resumes a node; paused nodes report status Paused and
 // are not checked.
 func (c *Scheduler) SetPaused(id string, paused bool) {
