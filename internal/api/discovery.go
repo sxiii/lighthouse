@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"time"
 
 	"svcmap/internal/config"
+	"svcmap/internal/discovery"
 	"svcmap/internal/store"
 )
 
@@ -31,10 +33,15 @@ func (a *App) handleDiscoverySync(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(a.disc.Status())
 }
 
-// discoveredAdminNodes appends cached discovered nodes to the admin topology.
-// Manual data always wins: a discovered node is skipped when its id, URL or
-// address matches a manual node.
-func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
+// discItem is one deduplicated discovered node with its source platform.
+type discItem struct {
+	src  string
+	node discovery.Node
+}
+
+// discoveredDeduped returns cached discovered nodes, skipping any that
+// collide with a manual node (id, URL or address). Manual data always wins.
+func (a *App) discoveredDeduped(cfg *config.Config) []discItem {
 	if a.disc == nil || !a.disc.Enabled() {
 		return nil
 	}
@@ -51,44 +58,56 @@ func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
 			manualAddrs[n.Internal.Address] = true
 		}
 	}
-	var out []adminNode
-	// Discovered nodes live inside a platform group node (e.g. "Coolify"),
-	// which is itself a child of the root — the map shows one cloud per
-	// platform with its services nested inside.
-	groupNames := map[string]string{"coolify": "Coolify", "xo": "Xen Orchestra"}
+	var out []discItem
 	for _, src := range []string{"coolify", "xo"} {
-		nodes, at, err := a.disc.Cached(src)
+		nodes, _, err := a.disc.Cached(src)
 		if err != nil {
 			continue
 		}
-		groupID := "group:" + src
-		var children []adminNode
 		for _, dn := range nodes {
 			if manualIDs[dn.ID] ||
 				(dn.URL != "" && manualURLs[dn.URL]) ||
 				(dn.Address != "" && manualAddrs[dn.Address]) {
 				continue
 			}
-			an := adminNode{
-				ID:        dn.ID,
-				Name:      dn.Name,
-				Parent:    groupID,
-				Status:    int(store.Discovered),
-				LastCheck: at.Unix(),
-			}
-			if dn.URL != "" {
-				an.ExternalURL = dn.URL
-			}
-			if dn.Address != "" {
-				an.InternalAddress = dn.Address
-			}
-			children = append(children, an)
+			out = append(out, discItem{src: src, node: dn})
 		}
+	}
+	return out
+}
+
+// discoveredAdminNodes appends cached discovered nodes to the admin topology.
+func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
+	items := a.discoveredDeduped(cfg)
+	if len(items) == 0 {
+		return nil
+	}
+	groupNames := map[string]string{"coolify": "Coolify", "xo": "Xen Orchestra"}
+	bySrc := make(map[string][]adminNode, 2)
+	for _, it := range items {
+		an := adminNode{
+			ID:        it.node.ID,
+			Name:      it.node.Name,
+			Parent:    "group:" + it.src,
+			Status:    int(store.Discovered),
+			LastCheck: time.Now().Unix(),
+		}
+		if it.node.URL != "" {
+			an.ExternalURL = it.node.URL
+		}
+		if it.node.Address != "" {
+			an.InternalAddress = it.node.Address
+		}
+		bySrc[it.src] = append(bySrc[it.src], an)
+	}
+	var out []adminNode
+	for _, src := range []string{"coolify", "xo"} {
+		children := bySrc[src]
 		if len(children) == 0 {
 			continue
 		}
 		out = append(out, adminNode{
-			ID:     groupID,
+			ID:     "group:" + src,
 			Name:   groupNames[src],
 			Parent: cfg.Root.ID,
 			Status: int(store.Discovered),
@@ -96,4 +115,42 @@ func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
 		out = append(out, children...)
 	}
 	return out
+}
+
+// DiscoveredProbeNodes turns discovered services into ephemeral probe nodes
+// for the checker: HTTP for services with an external URL, TCP (default port
+// 22) for VMs that only have an IP address. The scheduler merges these with
+// the configured nodes and reports their status over SSE like any other.
+func (a *App) DiscoveredProbeNodes() []config.Node {
+	if a.disc == nil || !a.disc.Enabled() {
+		return nil
+	}
+	var out []config.Node
+	for _, it := range a.discoveredDeduped(a.cfgFn()) {
+		n := config.Node{ID: it.node.ID, Name: it.node.Name}
+		switch {
+		case it.node.URL != "":
+			n.External = &config.Endpoint{
+				URL:   it.node.URL,
+				Check: config.Check{Type: "http"},
+			}
+		case it.node.Address != "":
+			n.Internal = &config.Endpoint{
+				Address: tcpAddress(it.node.Address),
+				Check:   config.Check{Type: "tcp"},
+			}
+		default:
+			continue // nothing to probe
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// tcpAddress ensures a dialable host:port; bare IPs default to SSH port 22.
+func tcpAddress(addr string) string {
+	if _, _, err := net.SplitHostPort(addr); err == nil {
+		return addr
+	}
+	return addr + ":22"
 }

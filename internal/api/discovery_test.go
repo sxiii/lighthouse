@@ -72,3 +72,11 @@ func TestDiscoveredGrouping(t *testing.T) {
 		t.Errorf("url = %q", child.ExternalURL)
 	}
 }
+func TestTCPAddress(t *testing.T) {
+	if got := tcpAddress("10.0.1.5"); got != "10.0.1.5:22" {
+		t.Fatalf("bare IP should default to :22, got %q", got)
+	}
+	if got := tcpAddress("10.0.1.5:9100"); got != "10.0.1.5:9100" {
+		t.Fatalf("host:port must pass through, got %q", got)
+	}
+}

@@ -299,3 +299,88 @@ func TestLoadSynthetic200(t *testing.T) {
 		t.Fatalf("heap growth %.1fMB exceeds %.0fMB budget", growthMB, budget)
 	}
 }
+
+func TestSchedulerExtraProviderNodes(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+		}
+	}()
+	defer ln.Close()
+
+	st := store.New(60)
+	cfg := &config.Config{
+		Root:     config.Root{ID: "root", Name: "r"},
+		Settings: config.Settings{DefaultInterval: config.Duration{Duration: 30 * time.Millisecond}, Timeout: config.Duration{Duration: time.Second}, DegradedMS: 500, FailThreshold: 1, HistoryPoints: 60},
+	}
+	c := New(func() *config.Config { return cfg }, st, 4)
+	c.tick = 5 * time.Millisecond
+	c.SetExtraProvider(func() []config.Node {
+		return []config.Node{{
+			ID: "vm-discovered", Name: "VM", Parent: "group:xo",
+			Internal: &config.Endpoint{
+				Address: ln.Addr().String(),
+				Check:   config.Check{Type: "tcp"},
+			},
+		}}
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.Run(ctx)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if snap, ok := st.Get("vm-discovered"); ok && snap.Status == store.Up {
+			return // discovered node probed and Up
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snap, ok := st.Get("vm-discovered")
+	t.Fatalf("expected discovered node Up, got %+v (found=%v)", snap, ok)
+}
+
+func TestSchedulerExtraProviderIDCollision(t *testing.T) {
+	st := store.New(60)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	cfg := &config.Config{
+		Root:     config.Root{ID: "root", Name: "r"},
+		Settings: config.Settings{DefaultInterval: config.Duration{Duration: 30 * time.Millisecond}, Timeout: config.Duration{Duration: time.Second}, FailThreshold: 1, HistoryPoints: 60},
+		Nodes: []config.Node{{
+			ID: "dup", Name: "Manual", Parent: "root",
+			External: epHTTP(srv.URL, 200),
+		}},
+	}
+	c := New(func() *config.Config { return cfg }, st, 4)
+	c.tick = 5 * time.Millisecond
+	// Extra provider tries to shadow the manual node with a dead target.
+	c.SetExtraProvider(func() []config.Node {
+		return []config.Node{{
+			ID: "dup", Name: "Should Be Ignored", Parent: "root",
+			Internal: &config.Endpoint{Address: "127.0.0.1:1", Check: config.Check{Type: "tcp"}},
+		}}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.Run(ctx)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if snap, ok := st.Get("dup"); ok && snap.Status == store.Up {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("manual node should win over extra provider with same ID")
+}

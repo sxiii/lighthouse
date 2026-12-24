@@ -154,6 +154,9 @@ func main() {
 		AllowAnyTarget: os.Getenv("ALLOW_ANY_TARGET") == "true",
 		CookieSecure:   cookieSecure,
 	})
+	// Discovered services get status-checked alongside configured nodes:
+	// HTTP for Coolify URLs, TCP/22 for Xen Orchestra VMs.
+	chk.SetExtraProvider(app.DiscoveredProbeNodes)
 	go app.RunPublisher(ctx)
 
 	srv := &http.Server{

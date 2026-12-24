@@ -25,10 +25,11 @@ type Scheduler struct {
 
 	jobs chan func()
 
-	mu     sync.Mutex
-	next   map[string]time.Time
-	fails  map[string]int
-	paused map[string]bool
+	mu      sync.Mutex
+	next    map[string]time.Time
+	fails   map[string]int
+	paused  map[string]bool
+	extraFn func() []config.Node // ephemeral nodes (discovered services)
 
 	checksDone atomic.Int64
 	dropped    atomic.Int64
@@ -49,6 +50,39 @@ func New(cfgFn func() *config.Config, st *store.Store, workers int) *Scheduler {
 		fails:   make(map[string]int),
 		paused:  make(map[string]bool),
 	}
+}
+
+// SetExtraProvider registers a source of ephemeral probe nodes — typically
+// services found by auto-discovery. They are checked alongside configured
+// nodes; manual config always wins on ID collisions.
+func (c *Scheduler) SetExtraProvider(fn func() []config.Node) {
+	c.mu.Lock()
+	c.extraFn = fn
+	c.mu.Unlock()
+}
+
+// probeNodes returns configured nodes plus any extra provider nodes.
+func (c *Scheduler) probeNodes(cfg *config.Config) []config.Node {
+	nodes := cfg.Nodes
+	c.mu.Lock()
+	extraFn := c.extraFn
+	c.mu.Unlock()
+	if extraFn == nil {
+		return nodes
+	}
+	// Copy first: never append into the config snapshot's own array.
+	out := append([]config.Node(nil), nodes...)
+	seen := make(map[string]bool, len(out))
+	for i := range out {
+		seen[out[i].ID] = true
+	}
+	for _, n := range extraFn() {
+		if n.ID != "" && !seen[n.ID] {
+			seen[n.ID] = true
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // Run blocks, driving the worker pool and the scheduling loop.
@@ -81,9 +115,10 @@ func (c *Scheduler) worker(ctx context.Context) {
 
 func (c *Scheduler) schedule(ctx context.Context, now time.Time) {
 	cfg := c.cfgFn()
-	live := make(map[string]bool, len(cfg.Nodes))
-	for i := range cfg.Nodes {
-		n := &cfg.Nodes[i]
+	nodes := c.probeNodes(cfg)
+	live := make(map[string]bool, len(nodes))
+	for i := range nodes {
+		n := &nodes[i]
 		live[n.ID] = true
 
 		if c.IsPaused(n.ID) {
