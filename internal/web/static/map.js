@@ -141,18 +141,23 @@ export class MapView {
       if (!ch.length) return { node: k, ch: null, cardW: kc.w, cardH: kc.h };
       // Near-square clusters fit wide screens best.
       const cols = Math.max(2, Math.round(Math.sqrt(ch.length / 2)));
+      // Sort by width, DESCENDING: widest cards at the top rows, narrowest
+      // at the bottom — like a tidy triangle of blocks.
       const sizes = ch.map(c => this.cardFor(c));
+      const order = sizes.map((_, i) => i).sort((a, b) => sizes[b].w - sizes[a].w);
+      const ordCh = order.map(i => ch[i]);
+      const ordSizes = order.map(i => sizes[i]);
       const colW = [], rowH = [];
-      ch.forEach((c, i) => {
+      ordCh.forEach((c, i) => {
         const col = i % cols, row = Math.floor(i / cols);
-        colW[col] = Math.max(colW[col] || 0, sizes[i].w);
-        rowH[row] = Math.max(rowH[row] || 0, sizes[i].h);
+        colW[col] = Math.max(colW[col] || 0, ordSizes[i].w);
+        rowH[row] = Math.max(rowH[row] || 0, ordSizes[i].h);
       });
       const colX = []; let accC = 0;
       for (let i = 0; i < cols; i++) { colX[i] = accC + (colW[i] || 0) / 2; accC += (colW[i] || 0) + GAP; }
       const rowY = []; let accR = 0;
       for (let r = 0; r < rowH.length; r++) { rowY[r] = accR; accR += (rowH[r] || 0) + GAP; }
-      return { node: k, ch, sizes, cols, colX, rowY, rowH, cardW: kc.w, cardH: kc.h, gridW: accC - GAP, gridH: accR - GAP };
+      return { node: k, ch: ordCh, sizes: ordSizes, cols, colX, rowY, rowH, cardW: kc.w, cardH: kc.h, gridW: accC - GAP, gridH: accR - GAP };
     });
 
     let y = 0;
