@@ -37,8 +37,9 @@ export class MapView {
     this.statuses = new Map();
     this.cardCache = new Map(); // id -> {img, w, h}
     this.cam = { x: 0, y: 0, scale: 1 };
-    this.mode = 'tree'; // 'tree' (cluster grids) | 'circles' (platform orbs)
-    this.clusterCircles = new Map(); // groupId -> outer radius (circles mode)
+    this.mode = 'tree'; // 'tree' | 'circles' (orbs) | 'yinyang' (one big orb)
+    this.clusterCircles = new Map(); // groupId -> {x, y, R} (circles mode)
+    this.yinyang = null; // {R} of the single big circle (yinyang mode)
     this.dirty = true;
     this.raf = 0;
     this.selected = null;
@@ -113,6 +114,7 @@ export class MapView {
     const root = this.nodes.find(n => n.isRoot) || this.nodes[0];
     if (!root) return;
     if (this.mode === 'circles') this.circleLayout(root, children);
+    else if (this.mode === 'yinyang') this.yinyangLayout(root, children);
     else this.treeLayout(root, children);
   }
 
@@ -261,6 +263,96 @@ export class MapView {
       }
     }
     if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxR - 60; placed = true; }
+    if (placed) { this.saveLayout(); this.fitView(); }
+  }
+
+  /**
+   * Yin & Yang layout: ONE big circle split by the S-curve. The two "dots"
+   * of the taiji hold the platform hubs (Coolify left, Xen Orchestra right),
+   * the root ("SXIII's Services") sits exactly in the middle, and each
+   * platform's service cards run along the OUTER rim of the circle on the
+   * hub's side (a second inner ring appears when the arc overflows).
+   */
+  yinyangLayout(root, children) {
+    const GAP = 10;
+    this.yinyang = null;
+
+    const kids = children.get(root.id) || [];
+    const clusters = [];
+    const leaves = [];
+    for (const k of kids) {
+      const ch = children.get(k.id) || [];
+      if (ch.length) clusters.push({ node: k, ch });
+      else leaves.push(k);
+    }
+    // The taiji needs exactly two hubs; anything else falls back to orbs.
+    if (clusters.length !== 2) { this.circleLayout(root, children); return; }
+
+    const info = clusters.map(cl => {
+      const sizes = cl.ch.map(c => this.cardFor(c));
+      return {
+        cl,
+        fw: Math.max(...sizes.map(s => s.w)),
+        fh: Math.max(...sizes.map(s => s.h)),
+      };
+    });
+    // Radius: the wider platform's arc must fit ~176° of the rim.
+    const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP)));
+    const R = Math.min(1500, need / 3.0) + 70;
+    this.yinyang = { R };
+
+    const hubs = [
+      { ...info[0], hx: -R / 2, center: Math.PI }, // left dot: Coolify
+      { ...info[1], hx: +R / 2, center: 0 },       // right dot: Xen
+    ];
+    let placed = false;
+    for (const h of hubs) {
+      if (Number.isNaN(h.cl.node.x)) { h.cl.node.x = h.hx; h.cl.node.y = 0; placed = true; }
+      // Sequential placement along the rim with AABB collision checks —
+      // ring junctions can't overlap even when arcs butt against each other.
+      const hc = this.cardFor(h.cl.node);
+      const taken = [{ x: h.cl.node.x, y: 0, w: hc.w, h: hc.h }];
+      for (const c of h.cl.ch) {
+        if (!Number.isNaN(c.x)) continue;
+        let done = false;
+        for (let ring = 0; ring < 8 && !done; ring++) {
+          const ringR = R - h.fh / 2 - 14 - ring * (h.fh + GAP);
+          const spread = Math.min(0.49 * 2 * Math.PI, h.cl.ch.length * (h.fw + GAP) / ringR);
+          const a0 = h.center - spread / 2;
+          const aStep = Math.max((h.fw + GAP) / ringR, 0.008);
+          for (let a = a0; a <= a0 + spread + 1e-9 && !done; a += aStep) {
+            const x = Math.cos(a) * ringR, y = Math.sin(a) * ringR;
+            const hit = taken.some(p =>
+              Math.abs(x - p.x) < (h.fw + p.w) / 2 + GAP &&
+              Math.abs(y - p.y) < (h.fh + p.h) / 2 + GAP);
+            if (!hit) {
+              c.x = x; c.y = y;
+              taken.push({ x, y, w: h.fw, h: h.fh });
+              done = true;
+            }
+          }
+        }
+        if (!done) { // extremely crowded: fall back to the innermost arc
+          const ringR = Math.max(60, R - h.fh / 2 - 14 - 7 * (h.fh + GAP));
+          c.x = Math.cos(h.center) * ringR;
+          c.y = 0;
+        }
+      }
+    }
+
+    // Root exactly in the middle of the taiji.
+    if (Number.isNaN(root.x)) { root.x = 0; root.y = 0; placed = true; }
+
+    // Leaf cards in a row below the circle.
+    if (leaves.length) {
+      let lw = leaves.reduce((s, k) => s + this.cardFor(k).w + GAP, 0);
+      let lx = -lw / 2;
+      for (const k of leaves) {
+        const cw = this.cardFor(k).w;
+        if (Number.isNaN(k.x)) { k.x = lx + cw / 2; k.y = R + 80; placed = true; }
+        lx += cw + GAP;
+      }
+    }
     if (placed) { this.saveLayout(); this.fitView(); }
   }
 
@@ -562,6 +654,28 @@ export class MapView {
     ctx.translate(-this.cam.x, -this.cam.y);
 
     const rootId = this.nodes.length ? this.nodes[0].id : null;
+
+    // Yin-yang mode: the taiji itself — big circle, S-curve, two dot rims.
+    if (this.mode === 'yinyang' && this.yinyang) {
+      const R = this.yinyang.R;
+      ctx.strokeStyle = '#30363d';
+      ctx.lineWidth = 1.5 / this.cam.scale;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(0, 0, R, 0, 2 * Math.PI); // outer circle
+      ctx.stroke();
+      ctx.beginPath(); // S-curve: upper half bulges left, lower bulges right
+      ctx.arc(0, -R / 2, R / 2, -Math.PI / 2, Math.PI / 2, true);
+      ctx.arc(0, R / 2, R / 2, -Math.PI / 2, Math.PI / 2, false);
+      ctx.stroke();
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath(); // the two "dots" (hub circles), radius R/4
+      ctx.arc(-R / 2, 0, R / 4, 0, 2 * Math.PI);
+      ctx.moveTo(R / 2 + R / 4, 0);
+      ctx.arc(R / 2, 0, R / 4, 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     // Circles mode: dashed orbs behind each platform cluster.
     if (this.mode === 'circles') {

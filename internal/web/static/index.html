@@ -13,7 +13,11 @@
     <button data-tab="map" class="tab">Map</button>
     <button data-tab="table" class="tab">Table</button>
   </nav>
-  <button id="layout-mode" class="ghost" title="Switch between tree and circles layout">&#x25CC; Circles</button>
+  <div id="layout-modes" role="group" aria-label="Layout mode">
+    <button data-mode="tree" class="tab active" title="Tree layout">Tree</button>
+    <button data-mode="circles" class="tab" title="Circles layout">&#x25CC; Circles</button>
+    <button data-mode="yinyang" class="tab" title="Yin &amp; Yang layout">&#x262F; Yin-Yang</button>
+  </div>
   <button id="force-refresh" class="ghost" title="Force reload (bypasses browser cache)">&#x21bb; Refresh</button>
   <span id="conn" class="conn" title="connection status"></span>
 </header>

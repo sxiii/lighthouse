@@ -114,7 +114,7 @@ function pushStatuses() {
 // ---------- views ----------
 
 const map = new MapView($('#map-canvas'), {
-  layoutKey: 'svcmap:v5:public:layout',
+  layoutKey: 'svcmap:v6:public:layout',
   onNodeClick: id => openDetails(id),
 });
 
@@ -124,13 +124,18 @@ const table = new TableView($('#table-wrap'), {
 
 $('#reset-layout').addEventListener('click', () => map.resetLayout());
 
-// Layout mode toggle: tree (cluster grids) <-> circles (platform orbs).
-// Each mode keeps its own saved positions in localStorage.
-$('#layout-mode').addEventListener('click', () => {
-  const next = map.mode === 'circles' ? 'tree' : 'circles';
-  map.setMode(next);
-  $('#layout-mode').innerHTML = next === 'circles' ? '&#x2311; Tree' : '&#x25CC; Circles';
-});
+// Layout mode buttons: tree / circles / yin-yang. The active mode's button
+// stays "pressed" (.active). Each mode keeps its own saved positions.
+for (const btn of document.querySelectorAll('#layout-modes [data-mode]')) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.mode;
+    if (mode === map.mode) return;
+    map.setMode(mode);
+    for (const b of document.querySelectorAll('#layout-modes [data-mode]')) {
+      b.classList.toggle('active', b === btn);
+    }
+  });
+}
 
 // Force refresh: revalidate every static asset through the network
 // (cache: 'reload' bypasses the browser cache), then reload the page.
@@ -343,7 +348,7 @@ async function tryAdminToken(token) {
 
 export async function enableAdmin() {
   state.admin = true;
-  map.opts.layoutKey = 'svcmap:v5:admin:layout';
+  map.opts.layoutKey = 'svcmap:v6:admin:layout';
   map.reloadLayout();
   const tabs = $('#tabs');
   for (const name of ['tools', 'settings']) {

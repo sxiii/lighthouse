@@ -47,6 +47,8 @@ body { display: flex; flex-direction: column; }
 }
 
 .tab.active { background: var(--accent); border-color: var(--accent); color: #0d1117; }
+
+#layout-modes { display: flex; gap: 4px; margin-left: 10px; }
 .ghost:hover, .tab:hover { border-color: var(--accent); }
 
 .conn { width: 10px; height: 10px; border-radius: 50%; background: var(--unknown); margin-left: auto; }
