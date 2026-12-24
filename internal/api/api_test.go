@@ -66,11 +66,12 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 
 	a := New(Params{
-		CfgFn:    func() *config.Config { return cfg },
-		Store:    st,
-		DB:       d,
-		Sessions: auth.NewSessions(d, time.Hour),
-		Tokens:   tokens,
+		CfgFn:        func() *config.Config { return cfg },
+		Store:        st,
+		CookieSecure: true,
+		DB:           d,
+		Sessions:     auth.NewSessions(d, time.Hour),
+		Tokens:       tokens,
 	})
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
@@ -338,11 +339,12 @@ func TestSettingsPersistAcrossRestart(t *testing.T) {
 	persistTokens, _ := auth.NewTokens(hash)
 	mk := func() *App {
 		return New(Params{
-			CfgFn:    func() *config.Config { return cfg },
-			Store:    store.New(10),
-			DB:       d,
-			Sessions: auth.NewSessions(d, time.Hour),
-			Tokens:   persistTokens,
+			CfgFn:        func() *config.Config { return cfg },
+			Store:        store.New(10),
+			CookieSecure: true,
+			DB:           d,
+			Sessions:     auth.NewSessions(d, time.Hour),
+			Tokens:       persistTokens,
 		})
 	}
 	a1 := mk()

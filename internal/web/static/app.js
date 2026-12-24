@@ -299,7 +299,12 @@ async function tryAdminToken(token) {
     body: JSON.stringify({ token }),
     credentials: 'same-origin',
   });
-  if (resp.status !== 204) return false; // invalid -> public view, no message
+  if (resp.status !== 204) {
+    showBanner(resp.status === 404
+      ? 'Admin token rejected (#k=). Paste the RAW token (first line of `svcmap token new`), not the SHA-256 hash. Check that its hash is in ADMIN_TOKEN_HASHES in .env.'
+      : 'Login failed (HTTP ' + resp.status + '). Showing public view.');
+    return false;
+  }
   await enableAdmin();
   // The initial SSE connected before the session cookie existed, so we are
   // still subscribed to the public slice. Reconnect to get the admin slice
@@ -343,6 +348,20 @@ export async function disableAdmin() {
   }
   // Full teardown: SSE closed, listeners removed, tabs removed, reload.
   location.reload();
+}
+
+// Small dismissible banner for login/auth feedback.
+function showBanner(text) {
+  const el = document.createElement('div');
+  el.setAttribute('role', 'alert');
+  el.textContent = text;
+  el.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:99;' +
+    'background:#3d1f1f;border:1px solid #f85149;color:#ffdcd7;padding:8px 14px;border-radius:8px;' +
+    'font-size:13px;max-width:80vw;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.5)';
+  el.title = 'Click to dismiss';
+  el.addEventListener('click', () => el.remove());
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 30000);
 }
 
 // ---------- boot ----------

@@ -130,6 +130,14 @@ func main() {
 		go disc.Run(ctx)
 	}
 
+	// Session cookie carries the Secure flag by default (HTTPS-only in browser).
+	// Set COOKIE_SECURE=false ONLY for debugging over plain HTTP on a trusted network.
+	cookieSecure := true
+	if v := os.Getenv("COOKIE_SECURE"); v == "false" || v == "0" || v == "no" {
+		cookieSecure = false
+		slog.Warn("COOKIE_SECURE=false: session cookie will be sent over plain HTTP; re-enable for production")
+	}
+
 	app := api.New(api.Params{
 		CfgFn:          cfgStore.Get,
 		Store:          mon,
@@ -139,6 +147,7 @@ func main() {
 		Scheduler:      chk,
 		Discovery:      disc,
 		AllowAnyTarget: os.Getenv("ALLOW_ANY_TARGET") == "true",
+		CookieSecure:   cookieSecure,
 	})
 	go app.RunPublisher(ctx)
 

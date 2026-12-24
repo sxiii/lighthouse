@@ -57,6 +57,7 @@ type App struct {
 	probeLimiter   *auth.Limiter // 10/min per IP
 	publicLimiter  *auth.Limiter // general public rate limit
 	allowAnyTarget bool
+	cookieSecure   bool // Secure flag on session cookie; disable for plain-HTTP debugging
 
 	pubMu      sync.Mutex
 	pubPayload []byte // pre-serialized public snapshot for SSE
@@ -72,6 +73,7 @@ type Params struct {
 	Scheduler      *checker.Scheduler
 	Discovery      *discovery.Manager
 	AllowAnyTarget bool
+	CookieSecure   bool
 }
 
 // New builds the app and registers every route with an explicit role.
@@ -91,6 +93,7 @@ func New(p Params) *App {
 		probeLimiter:   auth.NewLimiter(10, time.Minute),
 		publicLimiter:  auth.NewLimiter(120, time.Minute),
 		allowAnyTarget: p.AllowAnyTarget,
+		cookieSecure:   p.CookieSecure,
 	}
 	return a
 }
@@ -250,7 +253,7 @@ func (a *App) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 		Name:     cookieName,
 		Value:    raw,
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   a.cookieSecure,
 		SameSite: http.SameSiteStrictMode,
 		Path:     "/",
 		Expires:  expires,
@@ -268,7 +271,7 @@ func (a *App) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 		Name:     cookieName,
 		Value:    "",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   a.cookieSecure,
 		SameSite: http.SameSiteStrictMode,
 		Path:     "/",
 		MaxAge:   -1,
