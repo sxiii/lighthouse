@@ -270,11 +270,11 @@ export class MapView {
   }
 
   /**
-   * Yin & Yang layout: ONE big circle split by the S-curve. The two "dots"
-   * of the taiji hold the platform hubs (Coolify left, Xen Orchestra right),
-   * the root ("SXIII's Services") sits exactly in the middle, and each
-   * platform's service cards run along the OUTER rim of the circle on the
-   * hub's side (a second inner ring appears when the arc overflows).
+   * Yin & Yang layout: the root ("SXIII's Services") sits in the middle; the
+   * two platform hubs are stacked vertically (Coolify above, Xen below), one
+   * aligned circle each — same radius, cards spread evenly along the
+   * circumference with a gap facing the root. Standalone services (leaves)
+   * sit right beside the root. No decorative circles are drawn.
    */
   yinyangLayout(root, children) {
     const GAP = 2; // rim cards nearly touch
@@ -317,11 +317,22 @@ export class MapView {
     this.yinyang.dots = dots.map(d => ({ x: d.x, y: d.y, r: rC }));
 
     const taken = [];
+    let placed = false;
     if (root) {
       const rc = this.cardFor(root);
+      root.x = 0; root.y = 0; placed = true;
       taken.push({ x: 0, y: 0, w: rc.w, h: rc.h });
+      // Standalone services (leaves) sit right beside the root, like in the
+      // user's sketch — not in a row under the whole circle. They are added
+      // to `taken` first so rim cards dodge them.
+      let lx = rc.w / 2 + 30;
+      for (const k of leaves) {
+        const kc = this.cardFor(k);
+        if (Number.isNaN(k.x)) { k.x = lx + kc.w / 2; k.y = 0; placed = true; }
+        taken.push({ x: k.x, y: k.y, w: kc.w, h: kc.h });
+        lx += kc.w + GAP;
+      }
     }
-    let placed = false;
     for (const d of dots) {
       if (Number.isNaN(d.cl.node.x)) { d.cl.node.x = d.x; d.cl.node.y = d.y; placed = true; }
       const hc = this.cardFor(d.cl.node);
@@ -348,20 +359,6 @@ export class MapView {
       });
     }
 
-    // Root exactly in the middle of the taiji.
-    if (Number.isNaN(root.x)) { root.x = 0; root.y = 0; placed = true; }
-
-    // Leaf cards in a row well below the circle (the bottom petal's cards
-    // hang down to ~R - 14, so keep a clear margin).
-    if (leaves.length) {
-      let lw = leaves.reduce((s, k) => s + this.cardFor(k).w + GAP, 0);
-      let lx = -lw / 2;
-      for (const k of leaves) {
-        const cw = this.cardFor(k).w;
-        if (Number.isNaN(k.x)) { k.x = lx + cw / 2; k.y = R + 130; placed = true; }
-        lx += cw + GAP;
-      }
-    }
     if (placed) { this.saveLayout(); this.fitView(); }
   }
 
