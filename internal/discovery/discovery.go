@@ -49,6 +49,7 @@ type Manager struct {
 	coolify  Connector
 	xo       Connector
 	interval time.Duration
+	baseURLs map[string]string // source -> configured API base URL
 }
 
 // NewManager builds the manager from environment configuration. Connectors
@@ -60,17 +61,26 @@ func NewManager(db *sql.DB, coolifyURL, coolifyToken, xoURL, xoToken string) *Ma
 		client:   &http.Client{Timeout: 15 * time.Second},
 		interval: 8 * time.Minute,
 	}
+	m.baseURLs = map[string]string{}
 	if coolifyURL != "" && coolifyToken != "" {
 		m.coolify = &Coolify{BaseURL: strings.TrimRight(coolifyURL, "/"), Token: coolifyToken, Client: m.client}
+		m.baseURLs["coolify"] = strings.TrimRight(coolifyURL, "/")
 	}
 	if xoURL != "" && xoToken != "" {
 		m.xo = &XenOrchestra{BaseURL: strings.TrimRight(xoURL, "/"), Token: xoToken, Client: m.client}
+		m.baseURLs["xo"] = strings.TrimRight(xoURL, "/")
 	}
 	return m
 }
 
 // Enabled reports whether at least one connector is configured.
 func (m *Manager) Enabled() bool { return m.coolify != nil || m.xo != nil }
+
+// BaseURL returns the configured API base URL of a platform instance
+// ("coolify" or "xo"); empty when that source is not configured.
+func (m *Manager) BaseURL(source string) string {
+	return m.baseURLs[source]
+}
 
 // Run blocks, syncing every interval until ctx is cancelled.
 func (m *Manager) Run(ctx context.Context) {

@@ -47,6 +47,7 @@ type adminNode struct {
 	LinkLabel       string   `json:"link_label,omitempty"`
 	ExternalURL     string   `json:"external_url,omitempty"`
 	InternalAddress string   `json:"internal_address,omitempty"`
+	PlatformURL     string   `json:"platform_url,omitempty"` // instance domain / polling address (group nodes)
 	Tags            []string `json:"tags,omitempty"`
 	Interval        string   `json:"interval,omitempty"`
 	Paused          bool     `json:"paused"`

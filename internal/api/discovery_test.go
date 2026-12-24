@@ -62,6 +62,9 @@ func TestDiscoveredGrouping(t *testing.T) {
 	if group.Name != "Coolify" || group.Parent != "root" {
 		t.Errorf("group node wrong: %+v", group)
 	}
+	if group.PlatformURL != ext.URL {
+		t.Errorf("group platform_url = %q, want %q", group.PlatformURL, ext.URL)
+	}
 	if child == nil {
 		t.Fatalf("coolify:u1 node missing: %s", string(body))
 	}

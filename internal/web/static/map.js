@@ -32,6 +32,16 @@ const FONT_DIM = `${FONT_DIM_PX}px ui-monospace, monospace`;
 const YIN_FONT_NAME_PX = 32; // uniform for every rim card; no truncation
 const YIN_FONT_NAME = `600 ${YIN_FONT_NAME_PX}px system-ui, sans-serif`;
 
+/** 'https://host/path' -> 'host' */
+function hostOf(url) {
+  return String(url).replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+}
+
+/** Bare ip[:port] -> clickable http URL; existing schemes pass through. */
+function httpLink(addr) {
+  return /^https?:\/\//.test(addr) ? addr : 'http://' + addr;
+}
+
 export class MapView {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -576,7 +586,14 @@ export class MapView {
       this.pinchDist = 0;
       if (this._dragStart && !this._dragStart.moved) {
         const hit = this.hitTest(e.offsetX, e.offsetY);
-        if (hit) this.opts.onNodeClick(hit.id);
+        if (hit) {
+          const href = this.linkAt(hit, e.offsetX, e.offsetY);
+          if (href) {
+            window.open(href, '_blank', 'noopener');
+          } else {
+            this.opts.onNodeClick(hit.id);
+          }
+        }
       }
       this._dragNode = null;
       this._dragStart = null;
@@ -602,6 +619,20 @@ export class MapView {
     this.cam.x = wx - (px - w / 2) / this.cam.scale;
     this.cam.y = wy - (py - h / 2) / this.cam.scale;
     this.markDirty();
+  }
+
+  /** href of the link under screen point (px, py), or null. */
+  linkAt(node, px, py) {
+    const card = this.cardFor(node);
+    if (!card.links || !card.links.length) return null;
+    const w = this.canvas.width / this.dpr, h = this.canvas.height / this.dpr;
+    const wx = (px - w / 2) / this.cam.scale + this.cam.x;
+    const wy = (py - h / 2) / this.cam.scale + this.cam.y;
+    const lx = wx - (node.x - card.w / 2), ly = wy - (node.y - card.h / 2);
+    for (const L of card.links) {
+      if (lx >= L.x && lx <= L.x + L.w && ly >= L.y && ly <= L.y + L.h) return L.href;
+    }
+    return null;
   }
 
   hitTest(px, py) {
@@ -652,12 +683,18 @@ export class MapView {
   cardLines(n, compact = false) {
     const lines = [{ text: n.name || n.id, style: 'name' }];
     if (compact) return lines; // yin-yang rim: name only, to keep R small
+    // Platform instance (Coolify/Xen group cards): domain as a link plus
+    // the polling address underneath.
+    if (n.platform_url) {
+      lines.push({ text: hostOf(n.platform_url), style: 'link', href: n.platform_url });
+      lines.push({ text: n.platform_url, style: 'dim' });
+    }
     if (n.external_url) {
-      let host = n.external_url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-      lines.push({ text: host, style: 'dim' });
+      lines.push({ text: hostOf(n.external_url), style: 'link', href: n.external_url });
     }
     if (n.internal_address) {
-      lines.push({ text: n.internal_address, style: 'dim' });
+      // IPv4 blocks are clickable too: open http://<ip[:port]> in a new tab.
+      lines.push({ text: n.internal_address, style: 'link', href: httpLink(n.internal_address) });
     }
     return lines;
   }
@@ -674,7 +711,7 @@ export class MapView {
   cardFor(n) {
     // The yin-yang rim shows name-only cards so the circle stays compact.
     const compact = this.mode === 'yinyang';
-    const key = n.id + '|' + (compact ? 'c' : (n.external_url || '') + '|' + (n.internal_address || ''));
+    const key = n.id + '|' + (compact ? 'c' : (n.external_url || '') + '|' + (n.internal_address || '') + '|' + (n.platform_url || ''));
     let cached = this.cardCache.get(key);
     if (cached) return cached;
     const dpr = this.dpr || 1;
@@ -690,6 +727,8 @@ export class MapView {
     const lampW = M.lampR * 2 + M.lampGap;
     const w = M.padX * 2 + textW + lampW;
     const h = M.padY * 2 + lines.length * M.lineH;
+    // Clickable link regions in card-local coordinates.
+    const links = [];
 
     const img = document.createElement('canvas');
     img.width = Math.ceil(w * dpr);
@@ -700,10 +739,17 @@ export class MapView {
     lines.forEach((ln, i) => {
       const y = M.padY + i * M.lineH + M.lineH / 2;
       g.font = (compact && ln.style === 'name') ? nameFont : this.fontFor(ln.style);
-      g.fillStyle = ln.style === 'name' ? '#e6edf3' : '#8b949e';
+      const isLink = ln.style === 'link' && ln.href;
+      g.fillStyle = isLink ? '#58a6ff' : (ln.style === 'name' ? '#e6edf3' : '#8b949e');
       g.fillText(ln.text, M.padX, y);
+      if (isLink) {
+        // Underline + clickable region for the whole row band.
+        const tw = Math.ceil(g.measureText(ln.text).width);
+        g.fillRect(M.padX, y + 8, tw, 1.5);
+        links.push({ x: M.padX - 4, y: M.padY + i * M.lineH, w: tw + 8, h: M.lineH, href: ln.href });
+      }
     });
-    cached = { img, w, h };
+    cached = { img, w, h, links };
     this.cardCache.set(key, cached);
     return cached;
   }

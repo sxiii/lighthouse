@@ -197,3 +197,20 @@ func TestOutageKeepsLastSnapshot(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 }
+
+func TestManagerBaseURL(t *testing.T) {
+	m := NewManager(nil, "https://cool.0x.no/", "tok", "https://xen.0x.no", "tok2")
+	if got := m.BaseURL("coolify"); got != "https://cool.0x.no" {
+		t.Errorf("coolify base = %q", got)
+	}
+	if got := m.BaseURL("xo"); got != "https://xen.0x.no" {
+		t.Errorf("xo base = %q", got)
+	}
+	m2 := NewManager(nil, "", "", "https://xen.0x.no", "tok2")
+	if got := m2.BaseURL("coolify"); got != "" {
+		t.Errorf("unconfigured source should be empty, got %q", got)
+	}
+	if got := m2.BaseURL("nope"); got != "" {
+		t.Errorf("unknown source should be empty, got %q", got)
+	}
+}

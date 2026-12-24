@@ -107,10 +107,11 @@ func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
 			continue
 		}
 		out = append(out, adminNode{
-			ID:     "group:" + src,
-			Name:   groupNames[src],
-			Parent: cfg.Root.ID,
-			Status: int(store.Discovered),
+			ID:          "group:" + src,
+			Name:        groupNames[src],
+			Parent:      cfg.Root.ID,
+			Status:      int(store.Discovered),
+			PlatformURL: a.disc.BaseURL(src),
 		})
 		out = append(out, children...)
 	}
