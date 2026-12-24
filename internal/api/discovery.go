@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"svcmap/internal/config"
@@ -83,14 +85,24 @@ func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
 		return nil
 	}
 	groupNames := map[string]string{"coolify": "Coolify", "xo": "Xen Orchestra"}
+	states := a.st.Snapshot()
 	bySrc := make(map[string][]adminNode, 2)
 	for _, it := range items {
+		// Real checker status when known; "discovered" until first check.
+		status := int(store.Discovered)
+		var lastCheck int64
+		if snap, ok := states[it.node.ID]; ok {
+			status = int(snap.Status)
+			if !snap.LastCheck.IsZero() {
+				lastCheck = snap.LastCheck.Unix()
+			}
+		}
 		an := adminNode{
 			ID:        it.node.ID,
 			Name:      it.node.Name,
 			Parent:    "group:" + it.src,
-			Status:    int(store.Discovered),
-			LastCheck: time.Now().Unix(),
+			Status:    status,
+			LastCheck: lastCheck,
 		}
 		if it.node.URL != "" {
 			an.ExternalURL = it.node.URL
@@ -132,7 +144,9 @@ func (a *App) DiscoveredProbeNodes() []config.Node {
 		switch {
 		case it.node.URL != "":
 			n.External = &config.Endpoint{
-				URL:   it.node.URL,
+				// Services are served on 80/443 (proxy), internal ports are
+				// not published — probe the clean domain, not host:PORT.
+				URL:   stripURLPort(it.node.URL),
 				Check: config.Check{Type: "http"},
 			}
 		case it.node.Address != "":
@@ -154,6 +168,24 @@ func (a *App) DiscoveredProbeNodes() []config.Node {
 		out = append(out, n)
 	}
 	return out
+}
+
+// stripURLPort drops the internal port from a discovered URL:
+// 'https://ha.0x.no:8123' -> 'https://ha.0x.no' (services live on 80/443).
+func stripURLPort(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return raw
+	}
+	if u.Port() == "" {
+		return raw
+	}
+	host := u.Hostname()
+	if strings.Contains(host, ":") { // bracketed IPv6 without port is fine
+		host = "[" + host + "]"
+	}
+	u.Host = host
+	return u.String()
 }
 
 // tcpAddress ensures a dialable host:port; bare IPs default to SSH port 22.

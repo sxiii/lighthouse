@@ -283,7 +283,12 @@ func (c *Scheduler) decide(n *config.Node, outcomes []endpointOutcome, s config.
 		if fails >= s.FailThreshold {
 			return store.Down, fails
 		}
-		if prev == store.Down || prev == store.Unknown {
+		if prev == store.Unknown {
+			// Never seen alive: mark red right away so the first sweep
+			// turns every host green or red within seconds.
+			return store.Down, fails
+		}
+		if prev == store.Down {
 			return prev, fails
 		}
 		return prev, fails

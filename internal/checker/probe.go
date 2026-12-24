@@ -4,6 +4,7 @@ package checker
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -96,37 +97,45 @@ func ProbeHTTP(ctx context.Context, rawurl string, timeout time.Duration, expect
 	}
 	https := u.Scheme == "https"
 
+	// Capture the leaf certificate expiry during the TLS handshake.
+	// NOTE: TLS must be configured via TLSClientConfig, NOT by handshaking
+	// inside DialContext — the transport wraps DialContext conns in TLS
+	// itself for https URLs, and a manual handshake would get double-wrapped
+	// ("server gave HTTP response to HTTPS client").
 	var certExpiry time.Time
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if https {
+		tlsCfg.ServerName = u.Hostname() // SNI keeps the real hostname
+		tlsCfg.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			if len(rawCerts) > 0 {
+				if certs, perr := x509.ParseCertificates(rawCerts[0]); perr == nil && len(certs) > 0 {
+					certExpiry = certs[0].NotAfter
+				}
+			}
+			return nil // chain validation already done by the transport
+		}
+	}
+	defaultPort := "80"
+	if https {
+		defaultPort = "443"
+	}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			d := net.Dialer{Timeout: timeout}
-			host := u.Hostname()
-			// Route through the override/custom resolver; TLS SNI keeps the
-			// original hostname either way.
-			if ip, err := resolveHost(ctx, host); err == nil && ip != host {
-				if p := u.Port(); p != "" {
-					addr = net.JoinHostPort(ip, p)
-				} else {
-					addr = net.JoinHostPort(ip, "443")
+			// Route through DNS overrides / custom resolver; plain TCP only.
+			host, port, err := net.SplitHostPort(addr)
+			if err == nil {
+				if ip, rerr := resolveHost(ctx, host); rerr == nil && ip != host {
+					addr = net.JoinHostPort(ip, port)
+				}
+			} else {
+				if ip, rerr := resolveHost(ctx, addr); rerr == nil && ip != addr {
+					addr = net.JoinHostPort(ip, defaultPort)
 				}
 			}
-			if !https {
-				return d.DialContext(ctx, network, addr)
-			}
-			conn, err := d.DialContext(ctx, "tcp", addr)
-			if err != nil {
-				return nil, err
-			}
-			tc := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
-			if err := tc.HandshakeContext(ctx); err != nil {
-				_ = conn.Close()
-				return nil, err
-			}
-			if certs := tc.ConnectionState().PeerCertificates; len(certs) > 0 {
-				certExpiry = certs[0].NotAfter
-			}
-			return tc, nil
+			return d.DialContext(ctx, "tcp", addr)
 		},
+		TLSClientConfig:     tlsCfg,
 		TLSHandshakeTimeout: timeout,
 		// Probes are one-shot; never keep connections alive so per-probe
 		// transports cannot leak sockets.

@@ -132,12 +132,12 @@ func TestDecideStatuses(t *testing.T) {
 	}{
 		{"single ok fast", []endpointOutcome{{"external", res(true, 10)}}, 0, store.Up, 0},
 		{"single ok slow", []endpointOutcome{{"external", res(true, 250)}}, 0, store.Degraded, 0},
-		{"single fail 1", []endpointOutcome{{"external", res(false, 0)}}, 0, store.Unknown, 1},
+		{"single fail 1 from unknown is red right away", []endpointOutcome{{"external", res(false, 0)}}, 0, store.Down, 1},
 		{"single fail threshold", []endpointOutcome{{"external", res(false, 0)}}, 2, store.Down, 3},
 		{"dual both ok", []endpointOutcome{{"external", res(true, 10)}, {"internal", res(true, 5)}}, 0, store.Up, 0},
 		{"dual one failed", []endpointOutcome{{"external", res(true, 10)}, {"internal", res(false, 0)}}, 0, store.Degraded, 0},
 		{"dual both fail threshold", []endpointOutcome{{"external", res(false, 0)}, {"internal", res(false, 0)}}, 2, store.Down, 3},
-		{"dual both fail below threshold keeps prev", []endpointOutcome{{"external", res(false, 0)}, {"internal", res(false, 0)}}, 1, store.Unknown, 2},
+		{"dual both fail below threshold, prev unknown", []endpointOutcome{{"external", res(false, 0)}, {"internal", res(false, 0)}}, 1, store.Down, 2},
 		{"no capability only", []endpointOutcome{{"external", ProbeResult{NoCap: true}}}, 0, store.Unknown, 0},
 	}
 	for _, tc := range cases {
