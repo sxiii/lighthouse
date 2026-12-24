@@ -13,15 +13,15 @@ const STATUS_COLORS = {
 };
 
 const CARD = {
-  padX: 14,
-  padY: 11,
-  lineH: 22,
-  lampR: 6,
-  lampGap: 12,
-  radius: 12,
+  padX: 16,
+  padY: 13,
+  lineH: 27,
+  lampR: 7,
+  lampGap: 14,
+  radius: 13,
 };
-const FONT_NAME = '600 15px system-ui, sans-serif';
-const FONT_DIM = '13px ui-monospace, monospace';
+const FONT_NAME = '600 19px system-ui, sans-serif';
+const FONT_DIM = '15px ui-monospace, monospace';
 
 export class MapView {
   /**
@@ -299,15 +299,15 @@ export class MapView {
     // The circle is sized so that EVERY card fits on the outer rim (one
     // single ring, no inner layers): each petal's arc must hold n cards
     // within ~176°, plus a margin so the AABB check never nudges outward.
-    const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP + 14)));
+    const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP + 30)));
     const R = Math.min(2800, need / (0.49 * 2 * Math.PI) + 90);
     this.yinyang = { R };
 
-    // Asymmetric vertical taiji: Coolify hub in the TOP dot, Xen in the
-    // bottom one — not diametrically opposed left/right.
+    // Taiji rotated 90°: Coolify hub in the LEFT dot, Xen in the RIGHT one;
+    // their service petals run along the left/right rims.
     const hubs = [
-      { ...info[0], hx: 0, hy: -R / 2, center: -Math.PI / 2 }, // top dot
-      { ...info[1], hx: 0, hy: +R / 2, center: +Math.PI / 2 }, // bottom dot
+      { ...info[0], hx: -R / 2, hy: 0, center: Math.PI }, // left dot
+      { ...info[1], hx: +R / 2, hy: 0, center: 0 },       // right dot
     ];
     let placed = false;
     for (const h of hubs) {
@@ -318,27 +318,28 @@ export class MapView {
       const hc = this.cardFor(h.cl.node);
       const taken = [{ x: h.cl.node.x, y: h.hy, w: hc.w, h: hc.h }];
       const ringR0 = R - h.fh / 2 - 14;
-      const spread = Math.min(0.49 * 2 * Math.PI, h.cl.ch.length * (h.fw + GAP + 14) / ringR0);
+      const spread = Math.min(0.49 * 2 * Math.PI, h.cl.ch.length * (h.fw + GAP + 30) / ringR0);
       const a0 = h.center - spread / 2;
       h.cl.ch.forEach((c, j) => {
         if (!Number.isNaN(c.x)) return;
         const a = a0 + spread * (j + 0.5) / h.cl.ch.length;
+        const cs = this.cardFor(c); // real card size, not the max estimate
         let ringR = ringR0;
         for (let attempt = 0; attempt < 6; attempt++) {
           const x = Math.cos(a) * ringR, y = Math.sin(a) * ringR;
           const hit = taken.some(p =>
-            Math.abs(x - p.x) < (h.fw + p.w) / 2 + GAP &&
-            Math.abs(y - p.y) < (h.fh + p.h) / 2 + GAP);
+            Math.abs(x - p.x) < (cs.w + p.w) / 2 + GAP &&
+            Math.abs(y - p.y) < (cs.h + p.h) / 2 + GAP);
           if (!hit) {
             c.x = x; c.y = y;
-            taken.push({ x, y, w: h.fw, h: h.fh });
+            taken.push({ x, y, w: cs.w, h: cs.h });
             return;
           }
           ringR += h.fh + GAP; // safety net only
         }
         const x = Math.cos(a) * ringR, y = Math.sin(a) * ringR;
         c.x = x; c.y = y;
-        taken.push({ x, y, w: h.fw, h: h.fh });
+        taken.push({ x, y, w: cs.w, h: cs.h });
       });
     }
 
@@ -402,7 +403,9 @@ export class MapView {
       maxY = Math.max(maxY, n.y + card.h / 2);
     }
     const pad = 60;
-    const scale = Math.min(1.25, Math.max(0.15,
+    // Readability floor: never zoom out below 0.5 so card text stays
+    // legible; oversized maps are pannable/zoomable from there.
+    const scale = Math.min(1.25, Math.max(0.5,
       Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2))));
     this.cam = {
       scale,
@@ -667,15 +670,15 @@ export class MapView {
       ctx.beginPath();
       ctx.arc(0, 0, R, 0, 2 * Math.PI); // outer circle
       ctx.stroke();
-      ctx.beginPath(); // S-curve: upper half bulges left, lower bulges right
-      ctx.arc(0, -R / 2, R / 2, -Math.PI / 2, Math.PI / 2, true);
-      ctx.arc(0, R / 2, R / 2, -Math.PI / 2, Math.PI / 2, false);
+      ctx.beginPath(); // S-curve rotated 90°: left pole -> right pole
+      ctx.arc(-R / 2, 0, R / 2, Math.PI, 0, false); // bulges up on the left half
+      ctx.arc(+R / 2, 0, R / 2, Math.PI, 0, true);  // bulges down on the right half
       ctx.stroke();
       ctx.setLineDash([6, 6]);
-      ctx.beginPath(); // the two "dots" (hub circles), radius R/4, top & bottom
-      ctx.arc(0, -R / 2, R / 4, 0, 2 * Math.PI);
-      ctx.moveTo(R / 4, R / 2);
-      ctx.arc(0, R / 2, R / 4, 0, 2 * Math.PI);
+      ctx.beginPath(); // the two "dots" (hub circles), radius R/4, left & right
+      ctx.arc(-R / 2, 0, R / 4, 0, 2 * Math.PI);
+      ctx.moveTo(R / 2 + R / 4, 0);
+      ctx.arc(+R / 2, 0, R / 4, 0, 2 * Math.PI);
       ctx.stroke();
       ctx.setLineDash([]);
     }
