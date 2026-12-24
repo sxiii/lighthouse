@@ -13,7 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"svcmap/internal/checker"
 	"svcmap/internal/config"
+	"svcmap/internal/store"
 	"svcmap/internal/web"
 )
 
@@ -39,7 +41,7 @@ func main() {
 	fs.StringVar(&addr, "addr", addr, "listen address")
 	_ = fs.Parse(os.Args[1:])
 
-	store, err := config.NewStore(configPath)
+	cfgStore, err := config.NewStore(configPath)
 	if err != nil {
 		slog.Error("cannot load config", "err", err)
 		os.Exit(1)
@@ -49,7 +51,7 @@ func main() {
 	defer stop()
 
 	// Hot reload: fsnotify watcher + SIGHUP.
-	go store.Watch(ctx)
+	go cfgStore.Watch(ctx)
 	go func() {
 		hup := make(chan os.Signal, 1)
 		signal.Notify(hup, syscall.SIGHUP)
@@ -59,7 +61,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-hup:
-				swapped, err := store.Reload()
+				swapped, err := cfgStore.Reload()
 				if err != nil {
 					slog.Error("SIGHUP reload failed, keeping previous config", "err", err)
 				} else if swapped {
@@ -69,7 +71,12 @@ func main() {
 		}
 	}()
 
-	srv := web.New(addr, store)
+	// Monitoring state + check scheduler.
+	mon := store.New(cfgStore.Get().Settings.HistoryPoints)
+	chk := checker.New(cfgStore.Get, mon, checker.DefaultWorkers)
+	go chk.Run(ctx)
+
+	srv := web.New(addr, cfgStore)
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Run() }()
 
