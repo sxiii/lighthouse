@@ -47,7 +47,7 @@ export class TableView {
     const table = document.createElement('table');
     table.className = 'svc';
     const thead = document.createElement('thead');
-    const cols = ['Name', 'Status', 'ms', 'External', ...(this.admin ? ['Internal'] : []), 'Group', 'Last check'];
+    const cols = ['Name', 'Status', 'ms', 'FQDN', ...(this.admin ? ['Local IP'] : []), 'Group', 'Last check'];
     const hr = document.createElement('tr');
     for (const c of cols) {
       const th = document.createElement('th');
@@ -101,13 +101,36 @@ export class TableView {
       const msCell = document.createElement('td');
       msCell.className = 'ms-cell';
       tr.appendChild(msCell);
-      const extCell = document.createElement('td');
-      // Domain only — internal ports are never shown (services on 80/443).
-      extCell.textContent = String(n.external_url || '').replace(/^(https?:\/\/[^/:]+):\d+(\/|$)/i, '$1$2');
-      tr.appendChild(extCell);
+      // FQDN: the service's public domain (Coolify-issued or the platform
+      // group's own domain), shown WITHOUT internal ports, as a link that
+      // opens on 80/443 in a new tab.
+      const fqdnCell = document.createElement('td');
+      const fqdnUrl = n.external_url || n.platform_url || '';
+      if (fqdnUrl) {
+        const clean = String(fqdnUrl).replace(/^(https?:\/\/[^/:]+):\d+(\/|$)/i, '$1$2');
+        const a = document.createElement('a');
+        a.className = 'cell-link';
+        a.href = clean;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = clean.replace(/^https?:\/\//, '');
+        a.addEventListener('click', e => e.stopPropagation()); // don't select the row
+        fqdnCell.appendChild(a);
+      }
+      tr.appendChild(fqdnCell);
       if (this.admin) {
+        // Local IP: LAN address as a clickable http link (new tab).
         const intCell = document.createElement('td');
-        intCell.textContent = n.internal_address || '';
+        if (n.internal_address) {
+          const a = document.createElement('a');
+          a.className = 'cell-link';
+          a.href = /^https?:\/\//.test(n.internal_address) ? n.internal_address : 'http://' + n.internal_address;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          a.textContent = n.internal_address;
+          a.addEventListener('click', e => e.stopPropagation());
+          intCell.appendChild(a);
+        }
         tr.appendChild(intCell);
       }
       const groupCell = document.createElement('td');

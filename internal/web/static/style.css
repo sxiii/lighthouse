@@ -134,6 +134,8 @@ table.svc th, table.svc td {
 table.svc th { color: var(--muted); font-weight: 500; position: sticky; top: 0; background: var(--bg); }
 table.svc tr.node-row { cursor: pointer; }
 table.svc tr.node-row:hover { background: var(--panel); }
+table.svc a.cell-link { color: #58a6ff; text-decoration: none; }
+table.svc a.cell-link:hover { text-decoration: underline; }
 .twisty { display: inline-block; width: 16px; cursor: pointer; color: var(--muted); }
 .indent { color: transparent; user-select: none; }
 
