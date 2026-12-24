@@ -37,6 +37,8 @@ export class MapView {
     this.statuses = new Map();
     this.cardCache = new Map(); // id -> {img, w, h}
     this.cam = { x: 0, y: 0, scale: 1 };
+    this.mode = 'tree'; // 'tree' (cluster grids) | 'circles' (platform orbs)
+    this.clusterCircles = new Map(); // groupId -> outer radius (circles mode)
     this.dirty = true;
     this.raf = 0;
     this.selected = null;
@@ -106,29 +108,43 @@ export class MapView {
     this.markDirty();
   }
 
-  /**
-   * Automatic layout: root on top, its children in a row; each child that
-   * has children of its own (e.g. the "Coolify" cloud) becomes a cluster —
-   * a grid of service cards packed under the group card. Grid packing is
-   * much denser than rings, so 40+ services stay compact and readable.
-   * Nodes with saved/dragged positions are never moved.
-   */
+  /** Layout dispatch; nodes with saved/dragged positions are never moved. */
   autoLayout(children) {
     const root = this.nodes.find(n => n.isRoot) || this.nodes[0];
     if (!root) return;
-    const SLOT = 235; // horizontal card pitch (card ~180-200px + small gap)
-    const ROWH = 122; // vertical card pitch
-    const CLUSTER_GAP = 60;
-    const GRID_TOP = 90; // first grid row, below the group card
+    if (this.mode === 'circles') this.circleLayout(root, children);
+    else this.treeLayout(root, children);
+  }
 
-    const kids = (children.get(root.id) || []);
+  /**
+   * Tree layout: root on top, children in a row; each child with children
+   * becomes a cluster — cards packed in a near-square grid under it. Packing
+   * uses REAL card sizes with a ~2mm (6px) gap, so blocks sit close together.
+   */
+  treeLayout(root, children) {
+    const GAP = 6;        // ~2mm between cards
+    const CLUSTER_GAP = 28;
+    const GRID_TOP = 80;  // first grid row, below the group card
+
+    const kids = children.get(root.id) || [];
     const blocks = kids.map(k => {
       const ch = children.get(k.id) || [];
-      if (!ch.length) return { node: k, w: SLOT };
+      const kc = this.cardFor(k);
+      if (!ch.length) return { node: k, w: kc.w + GAP, cardH: kc.h };
       // Near-square clusters fit 16:9 screens best when several sit in a row.
       const cols = Math.max(2, Math.round(Math.sqrt(ch.length / 2)));
-      const rows = Math.ceil(ch.length / cols);
-      return { node: k, ch, cols, rows, w: Math.max(SLOT, cols * SLOT) };
+      const sizes = ch.map(c => this.cardFor(c));
+      const colW = [], rowH = [];
+      ch.forEach((c, i) => {
+        const col = i % cols, row = Math.floor(i / cols);
+        colW[col] = Math.max(colW[col] || 0, sizes[i].w);
+        rowH[row] = Math.max(rowH[row] || 0, sizes[i].h);
+      });
+      const colX = []; let accC = 0;
+      for (let i = 0; i < cols; i++) { colX[i] = accC + (colW[i] || 0) / 2; accC += (colW[i] || 0) + GAP; }
+      const rowY = []; let accR = 0;
+      for (let r = 0; r < rowH.length; r++) { rowY[r] = accR; accR += (rowH[r] || 0) + GAP; }
+      return { node: k, ch, sizes, cols, colX, rowY, rowH, w: accC - GAP };
     });
     const totalW = blocks.reduce((s, b) => s + b.w, 0) + CLUSTER_GAP * Math.max(0, blocks.length - 1);
     let x = -totalW / 2;
@@ -141,20 +157,150 @@ export class MapView {
         b.ch.forEach((c, i) => {
           const col = i % b.cols, row = Math.floor(i / b.cols);
           if (Number.isNaN(c.x)) {
-            c.x = cx - (b.cols - 1) * SLOT / 2 + col * SLOT;
-            c.y = GRID_TOP + row * ROWH;
+            c.x = cx - b.w / 2 + b.colX[col];
+            c.y = GRID_TOP + b.rowY[row] + (b.rowH[row] || 0) / 2;
             placed = true;
           }
         });
-        maxH = Math.max(maxH, GRID_TOP + b.rows * ROWH);
+        maxH = Math.max(maxH, GRID_TOP + b.rowY.length * 130);
       }
       x += b.w + CLUSTER_GAP;
     }
-    if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxH / 2 - 150; placed = true; }
-    if (placed) {
-      this.saveLayout();
-      this.fitView();
+    if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxH / 2 - 120; placed = true; }
+    if (placed) { this.saveLayout(); this.fitView(); }
+  }
+
+  /**
+   * Circles layout: each platform group ("Coolify", "Xen Orchestra") becomes
+   * a big dashed orb. Service cards are packed inside as rows shaped like
+   * chords of the circle (wide middle rows, narrow top/bottom) — a "sphere"
+   * of cards. The group card sits above its circle; leaves in a row below;
+   * root on top. Chord rows guarantee zero overlaps.
+   */
+  circleLayout(root, children) {
+    const GAP = 6; // ~2mm between cards
+    const CIRCLE_GAP = 90;
+    this.clusterCircles = new Map(); // groupId -> {x, y, R}
+
+    const kids = children.get(root.id) || [];
+    const clusters = [];
+    const leaves = [];
+    for (const k of kids) {
+      const ch = children.get(k.id) || [];
+      if (ch.length) clusters.push({ node: k, ch });
+      else leaves.push(k);
     }
+
+    // Chord-row packing: grow R until rows of chord capacity hold every card.
+    for (const cl of clusters) {
+      const sizes = cl.ch.map(c => this.cardFor(c));
+      const fw = Math.max(...sizes.map(s => s.w)); // widest card
+      const fh = Math.max(...sizes.map(s => s.h)); // tallest card
+      const pitch = fw + GAP;
+      const step = fh + GAP;
+      const rows = Math.max(2, Math.round(Math.sqrt(cl.ch.length * 2)));
+      let R = Math.hypot(pitch * 2, rows * step) / 2 + 20;
+      let caps = [];
+      for (let iter = 0; iter < 300; iter++) {
+        caps = [];
+        for (let r = 0; r < rows; r++) {
+          const y = (r - (rows - 1) / 2) * step;
+          const half = Math.sqrt(Math.max(0, R * R - Math.pow(Math.abs(y) + fh / 2 + 8, 2)));
+          caps.push(Math.floor((2 * half + GAP) / pitch));
+        }
+        if (caps.reduce((a, b) => a + b, 0) >= cl.ch.length) break;
+        R += 20;
+      }
+      // Fill middle rows first (sphere shape), then spread outward.
+      const counts = new Array(rows).fill(0);
+      const order = [...Array(rows).keys()].sort((a, b) =>
+        Math.abs(a - (rows - 1) / 2) - Math.abs(b - (rows - 1) / 2));
+      let rem = cl.ch.length;
+      for (const r of order) {
+        const take = Math.min(caps[r], rem);
+        counts[r] = take;
+        rem -= take;
+        if (!rem) break;
+      }
+      cl.rows = { fw, fh, pitch, step, rows, counts };
+      cl.R = R;
+    }
+
+    // Clusters side by side.
+    const totalW = clusters.reduce((s, c) => s + 2 * c.R, 0) + CIRCLE_GAP * Math.max(0, clusters.length - 1);
+    let x = -totalW / 2;
+    let maxR = 0;
+    let placed = false;
+    for (const cl of clusters) {
+      const cx = x + cl.R;
+      this.clusterCircles.set(cl.node.id, { x: cx, y: 0, R: cl.R });
+      if (Number.isNaN(cl.node.x)) {
+        cl.node.x = cx;
+        cl.node.y = -cl.R - 50; // group card above its circle
+        placed = true;
+      }
+      const { fw, fh, pitch, step, rows, counts } = cl.rows;
+      let i = 0;
+      for (let r = 0; r < rows; r++) {
+        const cnt = counts[r];
+        if (!cnt) continue;
+        const y = (r - (rows - 1) / 2) * step;
+        const rowW = cnt * pitch - GAP;
+        for (let j = 0; j < cnt; j++) {
+          const c = cl.ch[i + j];
+          if (c && Number.isNaN(c.x)) {
+            c.x = cx - rowW / 2 + j * pitch + fw / 2;
+            c.y = y;
+            placed = true;
+          }
+        }
+        i += cnt;
+      }
+      x += 2 * cl.R + CIRCLE_GAP;
+      maxR = Math.max(maxR, cl.R + 60); // circle + group card above it
+    }
+
+    // Leaf cards in a row below the orbs.
+    if (leaves.length) {
+      let lw = leaves.reduce((s, k) => s + this.cardFor(k).w + GAP, 0);
+      let lx = -lw / 2;
+      for (const k of leaves) {
+        const cw = this.cardFor(k).w;
+        if (Number.isNaN(k.x)) { k.x = lx + cw / 2; k.y = maxR + 60; placed = true; }
+        lx += cw + GAP;
+      }
+    }
+    if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxR - 40; placed = true; }
+    if (placed) { this.saveLayout(); this.fitView(); }
+  }
+
+  /** Switch layout mode; each mode keeps its own saved positions. */
+  setMode(mode) {
+    if (mode === this.mode) return;
+    this.saveLayout();
+    this.mode = mode;
+    this._savedLayout = this.readSavedLayout();
+    for (const n of this.nodes) {
+      const s = this._savedLayout[n.id];
+      if (s) { n.x = s[0] * 1000; n.y = s[1] * 1000; } else { n.x = NaN; n.y = NaN; }
+    }
+    this.cardCache.clear();
+    this.autoLayout(this.buildChildren());
+    this.markDirty();
+  }
+
+  /** children map keyed by parent id, pointing at live node objects. */
+  buildChildren() {
+    const root = this.nodes.find(n => n.isRoot) || this.nodes[0];
+    const rootId = root ? root.id : null;
+    const children = new Map();
+    for (const n of this.nodes) {
+      if (!root || n.id === rootId) continue;
+      const p = n.parent || rootId;
+      if (!children.has(p)) children.set(p, []);
+      children.get(p).push(n);
+    }
+    return children;
   }
 
   /** Zoom/pan so that every card is visible (used after auto layout). */
@@ -184,24 +330,7 @@ export class MapView {
   resetLayout() {
     for (const n of this.nodes) { n.x = NaN; n.y = NaN; }
     this.cam = { x: 0, y: 0, scale: 1 };
-    const children = new Map();
-    const depth = new Map();
-    const rootId = this.nodes.length ? this.nodes[0].id : 'root';
-    depth.set(rootId, 0);
-    for (const n of this.nodes) {
-      const p = n.parent || rootId;
-      if (!children.has(p)) children.set(p, []);
-      children.get(p).push(n);
-    }
-    const queue = [rootId];
-    while (queue.length) {
-      const id = queue.shift();
-      for (const c of children.get(id) || []) {
-        depth.set(c.id, (depth.get(id) || 0) + 1);
-        queue.push(c.id);
-      }
-    }
-    this.autoLayout(children);
+    this.autoLayout(this.buildChildren());
     this.markDirty();
   }
 
@@ -215,9 +344,12 @@ export class MapView {
     this.markDirty();
   }
 
+  /** Layout storage key is per layout mode (tree and circles keep their own). */
+  layoutStoreKey() { return this.opts.layoutKey + ':' + this.mode; }
+
   readSavedLayout() {
     try {
-      return JSON.parse(localStorage.getItem(this.opts.layoutKey) || '{}');
+      return JSON.parse(localStorage.getItem(this.layoutStoreKey()) || '{}');
     } catch { return {}; }
   }
 
@@ -238,7 +370,7 @@ export class MapView {
       for (const n of this.nodes) {
         if (Number.isFinite(n.x)) out[n.id] = [Math.round(n.x) / 1000, Math.round(n.y) / 1000];
       }
-      try { localStorage.setItem(this.opts.layoutKey, JSON.stringify(out)); } catch { /* ignore */ }
+      try { localStorage.setItem(this.layoutStoreKey(), JSON.stringify(out)); } catch { /* ignore */ }
     }, 500);
   }
 
@@ -440,6 +572,19 @@ export class MapView {
     ctx.translate(-this.cam.x, -this.cam.y);
 
     const rootId = this.nodes.length ? this.nodes[0].id : null;
+
+    // Circles mode: dashed orbs behind each platform cluster.
+    if (this.mode === 'circles') {
+      ctx.setLineDash([10, 7]);
+      ctx.strokeStyle = '#30363d';
+      ctx.lineWidth = 1.5 / this.cam.scale;
+      for (const c of this.clusterCircles.values()) {
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, c.R, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
 
     // Edges: smooth curves under the (opaque) cards.
     ctx.lineWidth = 1.5 / this.cam.scale;
