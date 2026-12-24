@@ -13,15 +13,16 @@ const STATUS_COLORS = {
 };
 
 const CARD = {
-  padX: 16,
-  padY: 13,
-  lineH: 27,
-  lampR: 7,
-  lampGap: 14,
-  radius: 13,
+  padX: 18,
+  padY: 14,
+  lineH: 34,
+  lampR: 8,
+  lampGap: 16,
+  radius: 14,
 };
-const FONT_NAME = '600 19px system-ui, sans-serif';
-const FONT_DIM = '15px ui-monospace, monospace';
+// 18pt ≈ 24px: the name goes above that, domain/IP lines sit at 18pt.
+const FONT_NAME = '600 26px system-ui, sans-serif';
+const FONT_DIM = '24px ui-monospace, monospace';
 
 export class MapView {
   /**
@@ -124,7 +125,7 @@ export class MapView {
    * uses REAL card sizes with a ~2mm (6px) gap, so blocks sit close together.
    */
   treeLayout(root, children) {
-    const GAP = 10;        // ~3mm between cards (6px + 1mm)
+    const GAP = 8;         // ~2mm between cards
     const CLUSTER_GAP = 32;
     const GRID_TOP = 80;   // first grid row, below the group card
 
@@ -183,7 +184,7 @@ export class MapView {
    * orbits never overlap. Leaves in a row below; root on top.
    */
   circleLayout(root, children) {
-    const GAP = 10; // ~3mm between cards
+    const GAP = 8; // ~2mm between cards
     const CIRCLE_GAP = 100;
     this.clusterCircles = new Map(); // groupId -> {x, y, R}
 
@@ -303,11 +304,12 @@ export class MapView {
     const R = Math.min(2800, need / (0.49 * 2 * Math.PI) + 90);
     this.yinyang = { R };
 
-    // Taiji rotated 90°: Coolify hub in the LEFT dot, Xen in the RIGHT one;
-    // their service petals run along the left/right rims.
+    // Objects stay vertical: Coolify hub in the TOP dot, Xen in the bottom
+    // one, petals along the top/bottom rims. Only the decorative S-curve
+    // underneath is rotated 90° (see draw).
     const hubs = [
-      { ...info[0], hx: -R / 2, hy: 0, center: Math.PI }, // left dot
-      { ...info[1], hx: +R / 2, hy: 0, center: 0 },       // right dot
+      { ...info[0], hx: 0, hy: -R / 2, center: -Math.PI / 2 }, // top dot
+      { ...info[1], hx: 0, hy: +R / 2, center: +Math.PI / 2 }, // bottom dot
     ];
     let placed = false;
     for (const h of hubs) {
@@ -675,10 +677,10 @@ export class MapView {
       ctx.arc(+R / 2, 0, R / 2, Math.PI, 0, true);  // bulges down on the right half
       ctx.stroke();
       ctx.setLineDash([6, 6]);
-      ctx.beginPath(); // the two "dots" (hub circles), radius R/4, left & right
-      ctx.arc(-R / 2, 0, R / 4, 0, 2 * Math.PI);
-      ctx.moveTo(R / 2 + R / 4, 0);
-      ctx.arc(+R / 2, 0, R / 4, 0, 2 * Math.PI);
+      ctx.beginPath(); // the two "dots" mark the hubs: top & bottom
+      ctx.arc(0, -R / 2, R / 4, 0, 2 * Math.PI);
+      ctx.moveTo(R / 4, R / 2);
+      ctx.arc(0, +R / 2, R / 4, 0, 2 * Math.PI);
       ctx.stroke();
       ctx.setLineDash([]);
     }
