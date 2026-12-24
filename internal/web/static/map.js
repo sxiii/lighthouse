@@ -20,8 +20,9 @@ const CARD = {
   lampGap: 18,
   radius: 16,
 };
-// Readability first: 20pt ≈ 27px on screen is the hard floor (see fitView).
-const FONT_NAME_PX = 30; // ~22.5pt
+// Readability first: the on-screen name must render >= 32px (~24pt);
+// fitView enforces the floor via 32/FONT_NAME_PX.
+const FONT_NAME_PX = 34; // 25.5pt in world units
 const FONT_DIM_PX = 28;  // 21pt
 const FONT_NAME = `600 ${FONT_NAME_PX}px system-ui, sans-serif`;
 const FONT_DIM = `${FONT_DIM_PX}px ui-monospace, monospace`;
@@ -277,7 +278,7 @@ export class MapView {
    * hub's side (a second inner ring appears when the arc overflows).
    */
   yinyangLayout(root, children) {
-    const GAP = 8; // ~2mm between cards
+    const GAP = 2; // rim cards nearly touch
     this.yinyang = null;
 
     const kids = children.get(root.id) || [];
@@ -302,8 +303,8 @@ export class MapView {
     // The circle is sized so that EVERY card fits on the outer rim (one
     // single ring, no inner layers): each petal's arc must hold n cards
     // within ~176°, plus a margin so the AABB check never nudges outward.
-    const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP + 30)));
-    const R = Math.min(2800, need / (0.49 * 2 * Math.PI) + 90);
+    const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP + 20)));
+    const R = Math.min(2800, need / (0.49 * 2 * Math.PI) + 70);
     this.yinyang = { R };
 
     // Objects stay vertical: Coolify hub in the TOP dot, Xen in the bottom
@@ -322,7 +323,7 @@ export class MapView {
       const hc = this.cardFor(h.cl.node);
       const taken = [{ x: h.cl.node.x, y: h.hy, w: hc.w, h: hc.h }];
       const ringR0 = R - h.fh / 2 - 14;
-      const spread = Math.min(0.49 * 2 * Math.PI, h.cl.ch.length * (h.fw + GAP + 30) / ringR0);
+      const spread = Math.min(0.49 * 2 * Math.PI, h.cl.ch.length * (h.fw + GAP + 20) / ringR0);
       const a0 = h.center - spread / 2;
       h.cl.ch.forEach((c, j) => {
         if (!Number.isNaN(c.x)) return;
@@ -407,11 +408,11 @@ export class MapView {
       maxY = Math.max(maxY, n.y + card.h / 2);
     }
     const pad = 60;
-    // Readability floor: the on-screen name must stay >= 20pt (~27px),
-    // i.e. scale >= 27/FONT_NAME_PX. If the map doesn't fit at that scale
+    // Readability floor: the on-screen name must stay >= ~24pt (32px),
+    // i.e. scale >= 32/FONT_NAME_PX. If the map doesn't fit at that scale
     // (e.g. 47 cards on the yin-yang rim), show it as large as readable
     // and let the user pan/zoom for the rest.
-    const readable = 27 / FONT_NAME_PX;
+    const readable = 32 / FONT_NAME_PX;
     const scale = Math.min(1.25, Math.max(readable,
       Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2))));
     this.cam = {
@@ -578,8 +579,9 @@ export class MapView {
   }
 
   /** Card content lines: name, domain, IP (IP only when present/admin). */
-  cardLines(n) {
+  cardLines(n, compact = false) {
     const lines = [{ text: n.name || n.id, style: 'name' }];
+    if (compact) return lines; // yin-yang rim: name only, to keep R small
     if (n.external_url) {
       let host = n.external_url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
       lines.push({ text: host, style: 'dim' });
@@ -592,11 +594,13 @@ export class MapView {
 
   /** Offscreen card image (text only; lamp drawn live). Cached per node. */
   cardFor(n) {
-    const key = n.id + '|' + (n.external_url || '') + '|' + (n.internal_address || '');
+    // The yin-yang rim shows name-only cards so the circle stays compact.
+    const compact = this.mode === 'yinyang';
+    const key = n.id + '|' + (compact ? 'c' : (n.external_url || '') + '|' + (n.internal_address || ''));
     let cached = this.cardCache.get(key);
     if (cached) return cached;
     const dpr = this.dpr || 1;
-    const lines = this.cardLines(n);
+    const lines = this.cardLines(n, compact);
     const meas = document.createElement('canvas').getContext('2d');
     let textW = 0;
     for (const ln of lines) {
