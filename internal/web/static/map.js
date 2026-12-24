@@ -296,10 +296,11 @@ export class MapView {
         fh: Math.max(...sizes.map(s => s.h)),
       };
     });
-    // Compact circle: rim arcs hold as much as possible, overflow stacks on
-    // inner rings instead of inflating the radius.
-    const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP)));
-    const R = Math.min(820, need / 2.6) + 60;
+    // The circle is sized so that EVERY card fits on the outer rim (one
+    // single ring, no inner layers): each petal's arc must hold n cards
+    // within ~176°, plus a margin so the AABB check never nudges outward.
+    const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP + 14)));
+    const R = Math.min(2800, need / (0.49 * 2 * Math.PI) + 90);
     this.yinyang = { R };
 
     // Asymmetric vertical taiji: Coolify hub in the TOP dot, Xen in the
@@ -311,48 +312,47 @@ export class MapView {
     let placed = false;
     for (const h of hubs) {
       if (Number.isNaN(h.cl.node.x)) { h.cl.node.x = h.hx; h.cl.node.y = h.hy; placed = true; }
-      // Sequential placement along the rim with AABB collision checks —
-      // ring junctions can't overlap even when arcs butt against each other.
+      // EVERY card stands on the outer rim: even angular distribution across
+      // the petal's arc, with an AABB check as a safety net (it should never
+      // trigger because R was sized to fit; if it does, nudge outward).
       const hc = this.cardFor(h.cl.node);
       const taken = [{ x: h.cl.node.x, y: h.hy, w: hc.w, h: hc.h }];
-      for (const c of h.cl.ch) {
-        if (!Number.isNaN(c.x)) continue;
-        let done = false;
-        for (let ring = 0; ring < 8 && !done; ring++) {
-          const ringR = R - h.fh / 2 - 14 - ring * (h.fh + GAP);
-          const spread = Math.min(0.49 * 2 * Math.PI, h.cl.ch.length * (h.fw + GAP) / ringR);
-          const a0 = h.center - spread / 2;
-          const aStep = Math.max((h.fw + GAP) / ringR, 0.008);
-          for (let a = a0; a <= a0 + spread + 1e-9 && !done; a += aStep) {
-            const x = Math.cos(a) * ringR, y = Math.sin(a) * ringR;
-            const hit = taken.some(p =>
-              Math.abs(x - p.x) < (h.fw + p.w) / 2 + GAP &&
-              Math.abs(y - p.y) < (h.fh + p.h) / 2 + GAP);
-            if (!hit) {
-              c.x = x; c.y = y;
-              taken.push({ x, y, w: h.fw, h: h.fh });
-              done = true;
-            }
+      const ringR0 = R - h.fh / 2 - 14;
+      const spread = Math.min(0.49 * 2 * Math.PI, h.cl.ch.length * (h.fw + GAP + 14) / ringR0);
+      const a0 = h.center - spread / 2;
+      h.cl.ch.forEach((c, j) => {
+        if (!Number.isNaN(c.x)) return;
+        const a = a0 + spread * (j + 0.5) / h.cl.ch.length;
+        let ringR = ringR0;
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const x = Math.cos(a) * ringR, y = Math.sin(a) * ringR;
+          const hit = taken.some(p =>
+            Math.abs(x - p.x) < (h.fw + p.w) / 2 + GAP &&
+            Math.abs(y - p.y) < (h.fh + p.h) / 2 + GAP);
+          if (!hit) {
+            c.x = x; c.y = y;
+            taken.push({ x, y, w: h.fw, h: h.fh });
+            return;
           }
+          ringR += h.fh + GAP; // safety net only
         }
-        if (!done) { // extremely crowded: fall back to the innermost arc
-          const ringR = Math.max(60, R - h.fh / 2 - 14 - 7 * (h.fh + GAP));
-          c.x = Math.cos(h.center) * ringR;
-          c.y = 0;
-        }
-      }
+        const x = Math.cos(a) * ringR, y = Math.sin(a) * ringR;
+        c.x = x; c.y = y;
+        taken.push({ x, y, w: h.fw, h: h.fh });
+      });
     }
 
     // Root exactly in the middle of the taiji.
     if (Number.isNaN(root.x)) { root.x = 0; root.y = 0; placed = true; }
 
-    // Leaf cards in a row below the circle.
+    // Leaf cards in a row well below the circle (the bottom petal's cards
+    // hang down to ~R - 14, so keep a clear margin).
     if (leaves.length) {
       let lw = leaves.reduce((s, k) => s + this.cardFor(k).w + GAP, 0);
       let lx = -lw / 2;
       for (const k of leaves) {
         const cw = this.cardFor(k).w;
-        if (Number.isNaN(k.x)) { k.x = lx + cw / 2; k.y = R + 80; placed = true; }
+        if (Number.isNaN(k.x)) { k.x = lx + cw / 2; k.y = R + 130; placed = true; }
         lx += cw + GAP;
       }
     }
