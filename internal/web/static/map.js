@@ -282,9 +282,9 @@ export class MapView {
 
   /**
    * Yin & Yang layout: the root ("SXIII's Services") sits in the middle; the
-   * two platform hubs sit HORIZONTALLY (Coolify left, Xen right), one equal
-   * circle each. Each hub's card fan faces the CENTER: the arc gap points
-   * outward, so all cards hug the central node. Standalone services (leaves)
+   * two platform hubs sit HORIZONTALLY (Coolify left, Xen right), each ring
+   * sized for its own cards so both fans have equal density. Both fans face
+   * the CENTER: the arc gap points inward, toward the root. Standalone services (leaves)
    * sit right beside the root. No decorative circles are drawn.
    */
   yinyangLayout(root, children) {
@@ -315,7 +315,7 @@ export class MapView {
     // the sides. The ring is sized from the TOTAL footprint so the whole
     // picture stays small (one screen, big text); a collision pass is the
     // safety net for the odd wide pair.
-    let rC = 0, fhMax = 0;
+    let fhMax = 0;
     for (const cl of clusters) {
       const sizes = cl.ch.map(c => this.cardFor(c));
       const n = sizes.length;
@@ -324,27 +324,29 @@ export class MapView {
         return s + GAP + c.w * Math.abs(Math.sin(a)) + c.h * Math.abs(Math.cos(a));
       }, 0);
       // 5% breathing room: the theoretical min (sum/ARC) makes wide pairs
-      // collide and cascade-push cards into the opposite ring.
-      rC = Math.max(rC, sumFoot / ARC * 1.05);
+      // collide and cascade-push cards into the opposite ring. Each ring is
+      // sized for ITS OWN cards, so both fans have equal density.
+      cl.rC = sumFoot / ARC * 1.05 + 30;
       fhMax = Math.max(fhMax, ...sizes.map(s => s.h));
     }
-    rC += 30;
-    // Hubs hug the root: the nearest ring cards sit ~1 card-height from the
-    // middle block — no more air between them.
-    // Hub distance: the innermost ring cards sit ~1 card-height from the
-    // central node.
-    const H = rC + fhMax / 2 + 45;
-    // Big enclosing circle (harness/containment reference).
-    const R = Math.min(3400, H + rC + fhMax / 2 + 60);
+    // Hub distance per cluster: the innermost ring cards sit ~1 card-height
+    // from the central node. Big enclosing circle (containment reference).
+    let R = 0;
+    for (const cl of clusters) {
+      const H = cl.rC + fhMax / 2 + 45;
+      R = Math.max(R, H + cl.rC + fhMax / 2 + 60);
+    }
+    R = Math.min(3400, R);
+    const rC = Math.max(...clusters.map(c => c.rC));
     this.yinyang = { R, rC };
 
-    // Horizontal taiji: Coolify hub LEFT, Xen hub RIGHT. The angular gap
-    // faces outward (away from the root); the card arc wraps the center.
+    // Horizontal taiji: Coolify hub LEFT, Xen hub RIGHT. Both fans face the
+    // CENTER: the angular gap points inward, toward the root.
     const dots = [
-      { cl: clusters[0], x: -H, y: 0, gap: Math.PI }, // gap faces left (outward)
-      { cl: clusters[1], x: +H, y: 0, gap: 0 },       // gap faces right (outward)
+      { cl: clusters[0], x: -(clusters[0].rC + fhMax / 2 + 45), y: 0, gap: 0 },          // gap faces right (toward center)
+      { cl: clusters[1], x: +(clusters[1].rC + fhMax / 2 + 45), y: 0, gap: Math.PI },    // gap faces left (toward center)
     ];
-    this.yinyang.dots = dots.map(d => ({ x: d.x, y: d.y, r: rC }));
+    this.yinyang.dots = dots.map(d => ({ x: d.x, y: d.y, r: d.cl.rC }));
 
     const taken = [];
     let placed = false;
@@ -368,13 +370,13 @@ export class MapView {
       const hc = this.cardFor(d.cl.node);
       taken.push({ x: d.x, y: d.y, w: hc.w, h: hc.h });
       const n = d.cl.ch.length;
-      // Start just past the outward gap so the fan is centred toward the root.
+      // Start just past the inward gap; the arc wraps around the outer side.
       const a0 = d.gap + (2 * Math.PI - ARC) / 2;
       d.cl.ch.forEach((c, j) => {
         if (!Number.isNaN(c.x)) return;
         const cs = this.cardFor(c);
         let a = a0 + ARC * (j + 0.5) / n;
-        let r = rC;
+        let r = d.cl.rC;
         let x = d.x + Math.cos(a) * r, y = d.y + Math.sin(a) * r;
         // Never let a card crowd the root: keep this far from the origin.
         const minOrigin = (root ? this.cardFor(root).h / 2 : 0) + cs.h / 2 + 8;
@@ -385,7 +387,7 @@ export class MapView {
           // 1) radial: outward first, then inward (away from the root side)
           let done = false;
           for (const rr of [r + 10, r - 10]) {
-            if (rr < rC - 260) continue;
+            if (rr < d.cl.rC - 260) continue;
             const xx = d.x + Math.cos(a) * rr, yy = d.y + Math.sin(a) * rr;
             if (Math.hypot(xx, yy) < minOrigin) continue;
             if (!hits(xx, yy)) { x = xx; y = yy; r = rr; done = true; break; }
