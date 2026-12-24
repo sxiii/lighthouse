@@ -324,8 +324,9 @@ export class MapView {
       fhMax = Math.max(fhMax, ...sizes.map(s => s.h));
     }
     rC += 30;
-    // Tight but safe: hubs hug the root so everything fits one screen.
-    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 90));
+    // Hubs hug the root: the nearest ring cards sit ~1 card-height from the
+    // middle block — no more air between them.
+    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 45));
     this.yinyang = { R, rC };
 
     // Objects stay vertical: Coolify hub in the TOP small circle, Xen in
@@ -363,16 +364,28 @@ export class MapView {
       d.cl.ch.forEach((c, j) => {
         if (!Number.isNaN(c.x)) return;
         const cs = this.cardFor(c);
-        const a = a0 + ARC * (j + 0.5) / n;
+        let a = a0 + ARC * (j + 0.5) / n;
         let r = rC;
         let x = d.x + Math.cos(a) * r, y = d.y + Math.sin(a) * r;
-        for (let attempt = 0; attempt < 24; attempt++) {
+        // Never let a card crowd the root: keep this far from the origin.
+        const minOrigin = (root ? this.cardFor(root).h / 2 : 0) + cs.h / 2 + 8;
+        const hits = (xx, yy) => taken.some(p =>
+          Math.abs(xx - p.x) < (cs.w + p.w) / 2 + GAP &&
+          Math.abs(yy - p.y) < (cs.h + p.h) / 2 + GAP);
+        for (let attempt = 0; attempt < 30; attempt++) {
+          // 1) radial: outward first, then inward (away from the root side)
+          let done = false;
+          for (const rr of [r + 10, r - 10]) {
+            if (rr < rC - 260) continue;
+            const xx = d.x + Math.cos(a) * rr, yy = d.y + Math.sin(a) * rr;
+            if (Math.hypot(xx, yy) < minOrigin) continue;
+            if (!hits(xx, yy)) { x = xx; y = yy; r = rr; done = true; break; }
+          }
+          if (done) break;
+          // 2) fallback: slide along the ring
+          const dir = attempt % 2 === 0 ? 1 : -1;
+          a += dir * 0.05 * (Math.floor(attempt / 2) + 1);
           x = d.x + Math.cos(a) * r; y = d.y + Math.sin(a) * r;
-          const hit = taken.some(p =>
-            Math.abs(x - p.x) < (cs.w + p.w) / 2 + GAP &&
-            Math.abs(y - p.y) < (cs.h + p.h) / 2 + GAP);
-          if (!hit) break;
-          r += 10; // safety net: nudge outward along the same angle
         }
         c.x = x; c.y = y;
         taken.push({ x, y, w: cs.w, h: cs.h });
@@ -430,7 +443,9 @@ export class MapView {
     // i.e. scale >= 32/FONT_NAME_PX. If the map doesn't fit at that scale
     // (e.g. 47 cards on the yin-yang rim), show it as large as readable
     // and let the user pan/zoom for the rest.
-    const readable = 32 / FONT_NAME_PX;
+    // Readability floor applies ONLY to yin-yang (its rim is huge); tree and
+    // circles must show everything at once, however small that gets.
+    const readable = this.mode === 'yinyang' ? 32 / FONT_NAME_PX : 0;
     const scale = Math.min(1.25, Math.max(readable,
       Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2))));
     this.cam = {
