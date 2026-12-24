@@ -282,9 +282,9 @@ export class MapView {
 
   /**
    * Yin & Yang layout: the root ("SXIII's Services") sits in the middle; the
-   * two platform hubs are stacked vertically (Coolify above, Xen below), one
-   * aligned circle each — same radius, cards spread evenly along the
-   * circumference with a gap facing the root. Standalone services (leaves)
+   * two platform hubs sit HORIZONTALLY (Coolify left, Xen right), one equal
+   * circle each. Each hub's card fan faces the CENTER: the arc gap points
+   * outward, so all cards hug the central node. Standalone services (leaves)
    * sit right beside the root. No decorative circles are drawn.
    */
   yinyangLayout(root, children) {
@@ -308,9 +308,8 @@ export class MapView {
     // circle is then sized to contain both small circles.
     // Big gap toward the root, like in the user's sketch: the fan covers a
     // bit over half the circle, the empty half faces the middle.
-    // Full ring — the tightest possible fan. Root clearance is kept by the
-    // R margin below, not by an angular gap.
-    const ARC = 2 * Math.PI;
+    // Fan faces the center: ~291° of ring, the ~69° gap points OUTWARD.
+    const ARC = 2 * Math.PI - 1.2;
     // Compact "peacock fan" radius: each card needs room along the tangent,
     // which is its WIDTH at the top/bottom of the ring and its HEIGHT along
     // the sides. The ring is sized from the TOTAL footprint so the whole
@@ -332,14 +331,18 @@ export class MapView {
     rC += 30;
     // Hubs hug the root: the nearest ring cards sit ~1 card-height from the
     // middle block — no more air between them.
-    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 45));
+    // Hub distance: the innermost ring cards sit ~1 card-height from the
+    // central node.
+    const H = rC + fhMax / 2 + 45;
+    // Big enclosing circle (harness/containment reference).
+    const R = Math.min(3400, H + rC + fhMax / 2 + 60);
     this.yinyang = { R, rC };
 
-    // Objects stay vertical: Coolify hub in the TOP small circle, Xen in
-    // the bottom one. Only the decorative S-curve is rotated 90° (draw).
+    // Horizontal taiji: Coolify hub LEFT, Xen hub RIGHT. The angular gap
+    // faces outward (away from the root); the card arc wraps the center.
     const dots = [
-      { cl: clusters[0], x: 0, y: -R / 2, gap: +Math.PI / 2 }, // gap faces root (down)
-      { cl: clusters[1], x: 0, y: +R / 2, gap: -Math.PI / 2 }, // gap faces root (up)
+      { cl: clusters[0], x: -H, y: 0, gap: Math.PI }, // gap faces left (outward)
+      { cl: clusters[1], x: +H, y: 0, gap: 0 },       // gap faces right (outward)
     ];
     this.yinyang.dots = dots.map(d => ({ x: d.x, y: d.y, r: rC }));
 
@@ -365,7 +368,7 @@ export class MapView {
       const hc = this.cardFor(d.cl.node);
       taken.push({ x: d.x, y: d.y, w: hc.w, h: hc.h });
       const n = d.cl.ch.length;
-      // Start just past the root-facing gap so the fan is centred opposite it.
+      // Start just past the outward gap so the fan is centred toward the root.
       const a0 = d.gap + (2 * Math.PI - ARC) / 2;
       d.cl.ch.forEach((c, j) => {
         if (!Number.isNaN(c.x)) return;
