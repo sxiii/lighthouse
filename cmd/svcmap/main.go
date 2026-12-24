@@ -13,24 +13,36 @@ import (
 	"syscall"
 	"time"
 
+	"svcmap/internal/api"
+	"svcmap/internal/auth"
 	"svcmap/internal/checker"
 	"svcmap/internal/config"
+	"svcmap/internal/db"
 	"svcmap/internal/store"
-	"svcmap/internal/web"
 )
 
 const usage = `svcmap — SXIII Service Map
 
 usage:
   svcmap [-config path] [-addr host:port]
+  svcmap token new          generate an admin token (prints it once, plus its hash)
   svcmap healthcheck        probe /healthz of the local instance (Docker HEALTHCHECK)
 `
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		os.Exit(runHealthcheck())
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "healthcheck":
+			os.Exit(runHealthcheck())
+		case "token":
+			if len(os.Args) > 2 && os.Args[2] == "new" {
+				os.Exit(runTokenNew())
+			}
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
 	}
 
 	configPath := envOr("SVCMAP_CONFIG", "services.yaml")
@@ -71,24 +83,84 @@ func main() {
 		}
 	}()
 
+	// SQLite (sessions, settings, discovery cache).
+	database, err := db.Open(envOr("SVCMAP_DB", "data/svcmap.db"))
+	if err != nil {
+		slog.Error("cannot open database", "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = database.Close() }()
+
+	sessionTTL, err := time.ParseDuration(envOr("SESSION_TTL", "720h"))
+	if err != nil {
+		slog.Error("invalid SESSION_TTL", "err", err)
+		os.Exit(1)
+	}
+	sessions := auth.NewSessions(database, sessionTTL)
+
+	var tokens *auth.Tokens
+	if hashes := os.Getenv("ADMIN_TOKEN_HASHES"); hashes != "" {
+		tokens, err = auth.NewTokens(hashes)
+		if err != nil {
+			slog.Error("invalid ADMIN_TOKEN_HASHES", "err", err)
+			os.Exit(1)
+		}
+	} else {
+		slog.Warn("ADMIN_TOKEN_HASHES is empty; admin login disabled (use: svcmap token new)")
+	}
+
 	// Monitoring state + check scheduler.
 	mon := store.New(cfgStore.Get().Settings.HistoryPoints)
 	chk := checker.New(cfgStore.Get, mon, checker.DefaultWorkers)
 	go chk.Run(ctx)
 
-	srv := web.New(addr, cfgStore)
+	app := api.New(api.Params{
+		CfgFn:          cfgStore.Get,
+		Store:          mon,
+		DB:             database,
+		Sessions:       sessions,
+		Tokens:         tokens,
+		Scheduler:      chk,
+		AllowAnyTarget: os.Getenv("ALLOW_ANY_TARGET") == "true",
+	})
+	go app.RunPublisher(ctx)
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           app.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.Run() }()
+	go func() { errCh <- srv.ListenAndServe() }()
+	slog.Info("listening", "addr", addr)
 
 	select {
 	case <-ctx.Done():
 		slog.Info("shutting down")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
 	case err := <-errCh:
-		if err != nil {
+		if err != nil && err != http.ErrServerClosed {
 			slog.Error("server error", "err", err)
 			os.Exit(1)
 		}
 	}
+}
+
+// runTokenNew generates a fresh admin token.
+func runTokenNew() int {
+	raw, hash, err := auth.NewToken()
+	if err != nil {
+		slog.Error("token generation failed", "err", err)
+		return 1
+	}
+	fmt.Println("Admin token (shown ONCE, store it now):")
+	fmt.Println(raw)
+	fmt.Println()
+	fmt.Println("Add to ADMIN_TOKEN_HASHES (comma-separated for rotation):")
+	fmt.Println(hash)
+	return 0
 }
 
 // runHealthcheck probes the local /healthz endpoint; used by the Docker
