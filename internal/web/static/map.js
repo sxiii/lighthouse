@@ -672,41 +672,7 @@ export class MapView {
 
     const rootId = this.nodes.length ? this.nodes[0].id : null;
 
-    // Yin-yang mode: the taiji itself — big circle, S-curve, two dot rims.
-    if (this.mode === 'yinyang' && this.yinyang) {
-      const R = this.yinyang.R;
-      ctx.strokeStyle = '#30363d';
-      ctx.lineWidth = 1.5 / this.cam.scale;
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(0, 0, R, 0, 2 * Math.PI); // outer circle
-      ctx.stroke();
-      ctx.beginPath(); // S-curve rotated 90°: left pole -> right pole
-      ctx.arc(-R / 2, 0, R / 2, Math.PI, 0, false); // bulges up on the left half
-      ctx.arc(+R / 2, 0, R / 2, Math.PI, 0, true);  // bulges down on the right half
-      ctx.stroke();
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath(); // the small circles the service cards ride along
-      for (const d of (this.yinyang.dots || [])) {
-        ctx.moveTo(d.x + d.r, d.y);
-        ctx.arc(d.x, d.y, d.r, 0, 2 * Math.PI);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Circles mode: dashed orbs behind each platform cluster.
-    if (this.mode === 'circles') {
-      ctx.setLineDash([10, 7]);
-      ctx.strokeStyle = '#30363d';
-      ctx.lineWidth = 1.5 / this.cam.scale;
-      for (const c of this.clusterCircles.values()) {
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, c.R, 0, 2 * Math.PI);
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-    }
+    // No decorative background circles — only cards + edges (user's choice).
 
     // Edges: smooth curves under the (opaque) cards.
     ctx.lineWidth = 1.5 / this.cam.scale;
