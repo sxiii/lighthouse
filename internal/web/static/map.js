@@ -122,15 +122,15 @@ export class MapView {
    * uses REAL card sizes with a ~2mm (6px) gap, so blocks sit close together.
    */
   treeLayout(root, children) {
-    const GAP = 6;        // ~2mm between cards
-    const CLUSTER_GAP = 28;
-    const GRID_TOP = 80;  // first grid row, below the group card
+    const GAP = 10;        // ~3mm between cards (6px + 1mm)
+    const CLUSTER_GAP = 32;
+    const GRID_TOP = 80;   // first grid row, below the group card
 
     const kids = children.get(root.id) || [];
     const blocks = kids.map(k => {
       const ch = children.get(k.id) || [];
       const kc = this.cardFor(k);
-      if (!ch.length) return { node: k, w: kc.w + GAP, cardH: kc.h };
+      if (!ch.length) return { node: k, w: kc.w + GAP, nodeW: kc.w };
       // Near-square clusters fit 16:9 screens best when several sit in a row.
       const cols = Math.max(2, Math.round(Math.sqrt(ch.length / 2)));
       const sizes = ch.map(c => this.cardFor(c));
@@ -144,20 +144,23 @@ export class MapView {
       for (let i = 0; i < cols; i++) { colX[i] = accC + (colW[i] || 0) / 2; accC += (colW[i] || 0) + GAP; }
       const rowY = []; let accR = 0;
       for (let r = 0; r < rowH.length; r++) { rowY[r] = accR; accR += (rowH[r] || 0) + GAP; }
-      return { node: k, ch, sizes, cols, colX, rowY, rowH, w: accC - GAP };
+      return { node: k, ch, sizes, cols, colX, rowY, rowH, w: accC - GAP, nodeW: kc.w };
     });
     const totalW = blocks.reduce((s, b) => s + b.w, 0) + CLUSTER_GAP * Math.max(0, blocks.length - 1);
     let x = -totalW / 2;
     let maxH = 0;
     let placed = false;
     for (const b of blocks) {
-      const cx = x + b.w / 2;
-      if (Number.isNaN(b.node.x)) { b.node.x = cx; b.node.y = 0; placed = true; }
+      // Grid columns run left-to-right from x; the group card sits above
+      // the LEFT edge of its grid (leaves just occupy their own slot).
+      const gx = Number.isNaN(b.node.x) ? x + b.nodeW / 2 : b.node.x;
+      if (Number.isNaN(b.node.x)) { b.node.x = gx; b.node.y = 0; placed = true; }
       if (b.ch) {
+        const left = x; // grid left edge
         b.ch.forEach((c, i) => {
           const col = i % b.cols, row = Math.floor(i / b.cols);
           if (Number.isNaN(c.x)) {
-            c.x = cx - b.w / 2 + b.colX[col];
+            c.x = left + b.colX[col];
             c.y = GRID_TOP + b.rowY[row] + (b.rowH[row] || 0) / 2;
             placed = true;
           }
@@ -171,15 +174,15 @@ export class MapView {
   }
 
   /**
-   * Circles layout: each platform group ("Coolify", "Xen Orchestra") becomes
-   * a big dashed orb. Service cards are packed inside as rows shaped like
-   * chords of the circle (wide middle rows, narrow top/bottom) — a "sphere"
-   * of cards. The group card sits above its circle; leaves in a row below;
-   * root on top. Chord rows guarantee zero overlaps.
+   * Circles layout ("yin-yang"): each platform group becomes a hub — the
+   * group card sits at the centre of a big dashed orb and its service cards
+   * orbit around it. Cards are placed on expanding rings; each candidate
+   * (angle, radius) slot is AABB-checked against every placed card, so the
+   * orbits never overlap. Leaves in a row below; root on top.
    */
   circleLayout(root, children) {
-    const GAP = 6; // ~2mm between cards
-    const CIRCLE_GAP = 90;
+    const GAP = 10; // ~3mm between cards
+    const CIRCLE_GAP = 100;
     this.clusterCircles = new Map(); // groupId -> {x, y, R}
 
     const kids = children.get(root.id) || [];
@@ -191,42 +194,43 @@ export class MapView {
       else leaves.push(k);
     }
 
-    // Chord-row packing: grow R until rows of chord capacity hold every card.
+    // Orbital placement per cluster: greedy first-free slot on growing rings.
     for (const cl of clusters) {
       const sizes = cl.ch.map(c => this.cardFor(c));
-      const fw = Math.max(...sizes.map(s => s.w)); // widest card
-      const fh = Math.max(...sizes.map(s => s.h)); // tallest card
-      const pitch = fw + GAP;
-      const step = fh + GAP;
-      const rows = Math.max(2, Math.round(Math.sqrt(cl.ch.length * 2)));
-      let R = Math.hypot(pitch * 2, rows * step) / 2 + 20;
-      let caps = [];
-      for (let iter = 0; iter < 300; iter++) {
-        caps = [];
-        for (let r = 0; r < rows; r++) {
-          const y = (r - (rows - 1) / 2) * step;
-          const half = Math.sqrt(Math.max(0, R * R - Math.pow(Math.abs(y) + fh / 2 + 8, 2)));
-          caps.push(Math.floor((2 * half + GAP) / pitch));
+      const fw = Math.max(...sizes.map(s => s.w)); // widest card (conservative for all)
+      const fh = Math.max(...sizes.map(s => s.h));
+      const gc = this.cardFor(cl.node);
+      const taken = [{ dx: 0, dy: 0, w: gc.w, h: gc.h }]; // the hub card
+      const rMin = Math.hypot(gc.w, gc.h) / 2 + Math.hypot(fw, fh) / 2 + GAP;
+      cl.orbit = [];
+      for (const c of cl.ch) {
+        let done = false;
+        for (let r = rMin; !done; r += 8) {
+          const nAng = Math.max(6, Math.floor((2 * Math.PI * r) / (fw * 0.5 + GAP)));
+          const twist = (r % 24) * 0.04; // slight deterministic twist per ring
+          for (let k = 0; k < nAng; k++) {
+            const a = (2 * Math.PI * k) / nAng + twist;
+            const dx = Math.cos(a) * r, dy = Math.sin(a) * r;
+            const hit = taken.some(p =>
+              Math.abs(dx - p.dx) < (fw + p.w) / 2 + GAP &&
+              Math.abs(dy - p.dy) < (fh + p.h) / 2 + GAP);
+            if (!hit) {
+              taken.push({ dx, dy, w: fw, h: fh });
+              cl.orbit.push({ node: c, dx, dy });
+              done = true;
+              break;
+            }
+          }
         }
-        if (caps.reduce((a, b) => a + b, 0) >= cl.ch.length) break;
-        R += 20;
       }
-      // Fill middle rows first (sphere shape), then spread outward.
-      const counts = new Array(rows).fill(0);
-      const order = [...Array(rows).keys()].sort((a, b) =>
-        Math.abs(a - (rows - 1) / 2) - Math.abs(b - (rows - 1) / 2));
-      let rem = cl.ch.length;
-      for (const r of order) {
-        const take = Math.min(caps[r], rem);
-        counts[r] = take;
-        rem -= take;
-        if (!rem) break;
+      let maxExt = 0;
+      for (const p of taken) {
+        maxExt = Math.max(maxExt, Math.hypot(Math.abs(p.dx) + p.w / 2, Math.abs(p.dy) + p.h / 2));
       }
-      cl.rows = { fw, fh, pitch, step, rows, counts };
-      cl.R = R;
+      cl.R = maxExt + 18;
     }
 
-    // Clusters side by side.
+    // Clusters side by side; hub card at each circle's centre.
     const totalW = clusters.reduce((s, c) => s + 2 * c.R, 0) + CIRCLE_GAP * Math.max(0, clusters.length - 1);
     let x = -totalW / 2;
     let maxR = 0;
@@ -234,30 +238,16 @@ export class MapView {
     for (const cl of clusters) {
       const cx = x + cl.R;
       this.clusterCircles.set(cl.node.id, { x: cx, y: 0, R: cl.R });
-      if (Number.isNaN(cl.node.x)) {
-        cl.node.x = cx;
-        cl.node.y = -cl.R - 50; // group card above its circle
-        placed = true;
-      }
-      const { fw, fh, pitch, step, rows, counts } = cl.rows;
-      let i = 0;
-      for (let r = 0; r < rows; r++) {
-        const cnt = counts[r];
-        if (!cnt) continue;
-        const y = (r - (rows - 1) / 2) * step;
-        const rowW = cnt * pitch - GAP;
-        for (let j = 0; j < cnt; j++) {
-          const c = cl.ch[i + j];
-          if (c && Number.isNaN(c.x)) {
-            c.x = cx - rowW / 2 + j * pitch + fw / 2;
-            c.y = y;
-            placed = true;
-          }
+      if (Number.isNaN(cl.node.x)) { cl.node.x = cx; cl.node.y = 0; placed = true; }
+      for (const o of cl.orbit) {
+        if (Number.isNaN(o.node.x)) {
+          o.node.x = cx + o.dx;
+          o.node.y = o.dy;
+          placed = true;
         }
-        i += cnt;
       }
       x += 2 * cl.R + CIRCLE_GAP;
-      maxR = Math.max(maxR, cl.R + 60); // circle + group card above it
+      maxR = Math.max(maxR, cl.R);
     }
 
     // Leaf cards in a row below the orbs.
@@ -266,11 +256,11 @@ export class MapView {
       let lx = -lw / 2;
       for (const k of leaves) {
         const cw = this.cardFor(k).w;
-        if (Number.isNaN(k.x)) { k.x = lx + cw / 2; k.y = maxR + 60; placed = true; }
+        if (Number.isNaN(k.x)) { k.x = lx + cw / 2; k.y = maxR + 70; placed = true; }
         lx += cw + GAP;
       }
     }
-    if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxR - 40; placed = true; }
+    if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxR - 60; placed = true; }
     if (placed) { this.saveLayout(); this.fitView(); }
   }
 
