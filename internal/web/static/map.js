@@ -128,16 +128,18 @@ export class MapView {
    * uses REAL card sizes with a ~2mm (6px) gap, so blocks sit close together.
    */
   treeLayout(root, children) {
-    const GAP = 8;         // ~2mm between cards
-    const CLUSTER_GAP = 32;
-    const GRID_TOP = 80;   // first grid row, below the group card
+    const GAP = 8;           // ~2mm between cards
+    const CLUSTER_GAP = 36;  // vertical gap between stacked blocks
+    const CARD_GRID_GAP = 40; // gap between the group card and its grid
 
+    // Blocks stack VERTICALLY (Coolify on top, Xen below, ...); each group
+    // card sits on the left and its services run in a grid to its RIGHT.
     const kids = children.get(root.id) || [];
     const blocks = kids.map(k => {
       const ch = children.get(k.id) || [];
       const kc = this.cardFor(k);
-      if (!ch.length) return { node: k, w: kc.w + GAP, nodeW: kc.w };
-      // Near-square clusters fit 16:9 screens best when several sit in a row.
+      if (!ch.length) return { node: k, ch: null, cardW: kc.w, cardH: kc.h };
+      // Near-square clusters fit wide screens best.
       const cols = Math.max(2, Math.round(Math.sqrt(ch.length / 2)));
       const sizes = ch.map(c => this.cardFor(c));
       const colW = [], rowH = [];
@@ -150,32 +152,29 @@ export class MapView {
       for (let i = 0; i < cols; i++) { colX[i] = accC + (colW[i] || 0) / 2; accC += (colW[i] || 0) + GAP; }
       const rowY = []; let accR = 0;
       for (let r = 0; r < rowH.length; r++) { rowY[r] = accR; accR += (rowH[r] || 0) + GAP; }
-      return { node: k, ch, sizes, cols, colX, rowY, rowH, w: accC - GAP, nodeW: kc.w };
+      return { node: k, ch, sizes, cols, colX, rowY, rowH, cardW: kc.w, cardH: kc.h, gridW: accC - GAP, gridH: accR - GAP };
     });
-    const totalW = blocks.reduce((s, b) => s + b.w, 0) + CLUSTER_GAP * Math.max(0, blocks.length - 1);
-    let x = -totalW / 2;
-    let maxH = 0;
+
+    let y = 0;
     let placed = false;
     for (const b of blocks) {
-      // Grid columns run left-to-right from x; the group card sits above
-      // the LEFT edge of its grid (leaves just occupy their own slot).
-      const gx = Number.isNaN(b.node.x) ? x + b.nodeW / 2 : b.node.x;
-      if (Number.isNaN(b.node.x)) { b.node.x = gx; b.node.y = 0; placed = true; }
+      const rowH = Math.max(b.cardH, b.gridH || 0);
+      const cy = y + rowH / 2;
+      if (Number.isNaN(b.node.x)) { b.node.x = b.cardW / 2; b.node.y = cy; placed = true; }
       if (b.ch) {
-        const left = x; // grid left edge
+        const gx = b.cardW + CARD_GRID_GAP; // grid starts to the RIGHT of the card
         b.ch.forEach((c, i) => {
           const col = i % b.cols, row = Math.floor(i / b.cols);
           if (Number.isNaN(c.x)) {
-            c.x = left + b.colX[col];
-            c.y = GRID_TOP + b.rowY[row] + (b.rowH[row] || 0) / 2;
+            c.x = gx + b.colX[col];
+            c.y = y + b.rowY[row] + (b.rowH[row] || 0) / 2;
             placed = true;
           }
         });
-        maxH = Math.max(maxH, GRID_TOP + b.rowY.length * 130);
       }
-      x += b.w + CLUSTER_GAP;
+      y += rowH + CLUSTER_GAP;
     }
-    if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxH / 2 - 120; placed = true; }
+    if (Number.isNaN(root.x)) { root.x = 0; root.y = -100; placed = true; }
     if (placed) { this.saveLayout(); this.fitView(); }
   }
 
@@ -292,70 +291,61 @@ export class MapView {
     // The taiji needs exactly two hubs; anything else falls back to orbs.
     if (clusters.length !== 2) { this.circleLayout(root, children); return; }
 
-    // Cards form concentric halos AROUND the hub card — the "inner circle"
-    // of each taiji side (yin top, yang bottom). Rings are filled with even
-    // angular spacing (deterministic), with an AABB push-out as a safety
-    // net. Placed in hub-local coordinates; the circle then contains halos.
-    let maxExtent = 0;
+    // Cards ride ALONG THE BORDER of each hub's small circle: one ring per
+    // platform, evenly spaced on the circumference. The arc leaves a gap
+    // facing the root (so nothing collides with the middle card). The big
+    // circle is then sized to contain both small circles.
+    const ARC = 2 * Math.PI - 0.8; // ~294°, gap toward the root
+    let rC = 0, fhMax = 0;
     for (const cl of clusters) {
-      const hc = this.cardFor(cl.node);
       const sizes = cl.ch.map(c => this.cardFor(c));
       const fw = Math.max(...sizes.map(s => s.w));
       const fh = Math.max(...sizes.map(s => s.h));
-      const taken = [{ x: 0, y: 0, w: hc.w, h: hc.h }];
-      let extent = Math.hypot(hc.w, hc.h) / 2;
-      cl.local = [];
-      let remaining = cl.ch.map((c, i) => ({ node: c, w: sizes[i].w, h: sizes[i].h }));
-      let ringR = extent + Math.hypot(fw, fh) / 2 + GAP + 8;
-      let offset = 0;
-      let guard = 0;
-      while (remaining.length && guard++ < 12) {
-        const cap = Math.max(1, Math.floor((2 * Math.PI * ringR) / (fw + GAP + 16)));
-        const cnt = Math.min(cap, remaining.length);
-        for (let j = 0; j < cnt; j++) {
-          const { node: c, w, h } = remaining[j];
-          const a = offset + (2 * Math.PI * j) / cnt;
-          let r = ringR;
-          let x = Math.cos(a) * r, y = Math.sin(a) * r;
-          for (let attempt = 0; attempt < 24; attempt++) {
-            x = Math.cos(a) * r; y = Math.sin(a) * r;
-            const hit = taken.some(p =>
-              Math.abs(x - p.x) < (w + p.w) / 2 + GAP &&
-              Math.abs(y - p.y) < (h + p.h) / 2 + GAP);
-            if (!hit) break;
-            r += 10; // safety net: nudge outward along the same angle
-          }
-          cl.local.push({ node: c, dx: x, dy: y });
-          taken.push({ x, y, w, h });
-          extent = Math.max(extent, Math.hypot(Math.abs(x) + w / 2, Math.abs(y) + h / 2));
-        }
-        remaining = remaining.slice(cnt);
-        offset += Math.PI / cnt; // rotate the next ring so cards interleave
-        ringR += fh + GAP + 8;
-      }
-      maxExtent = Math.max(maxExtent, extent);
+      rC = Math.max(rC, cl.ch.length * (fw + GAP + 20) / ARC);
+      fhMax = Math.max(fhMax, fh);
     }
+    rC += 60;
+    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 40));
+    this.yinyang = { R, rC };
 
-    // The big circle contains both halos with breathing room around each.
-    const R = Math.min(3200, Math.max(700, 2 * (maxExtent + 140)));
-    this.yinyang = { R };
-
-    // Objects stay vertical: Coolify hub in the TOP dot, Xen in the bottom
-    // one. Only the decorative S-curve underneath is rotated 90° (see draw).
-    const hubs = [
-      { cl: clusters[0], hx: 0, hy: -R / 2 }, // top dot (yin)
-      { cl: clusters[1], hx: 0, hy: +R / 2 }, // bottom dot (yang)
+    // Objects stay vertical: Coolify hub in the TOP small circle, Xen in
+    // the bottom one. Only the decorative S-curve is rotated 90° (draw).
+    const dots = [
+      { cl: clusters[0], x: 0, y: -R / 2, gap: +Math.PI / 2 }, // gap faces root (down)
+      { cl: clusters[1], x: 0, y: +R / 2, gap: -Math.PI / 2 }, // gap faces root (up)
     ];
+    this.yinyang.dots = dots.map(d => ({ x: d.x, y: d.y, r: rC }));
+
+    const taken = [];
+    if (root) {
+      const rc = this.cardFor(root);
+      taken.push({ x: 0, y: 0, w: rc.w, h: rc.h });
+    }
     let placed = false;
-    for (const h of hubs) {
-      if (Number.isNaN(h.cl.node.x)) { h.cl.node.x = h.hx; h.cl.node.y = h.hy; placed = true; }
-      for (const o of h.cl.local) {
-        if (Number.isNaN(o.node.x)) {
-          o.node.x = h.hx + o.dx;
-          o.node.y = h.hy + o.dy;
-          placed = true;
+    for (const d of dots) {
+      if (Number.isNaN(d.cl.node.x)) { d.cl.node.x = d.x; d.cl.node.y = d.y; placed = true; }
+      const hc = this.cardFor(d.cl.node);
+      taken.push({ x: d.x, y: d.y, w: hc.w, h: hc.h });
+      const n = d.cl.ch.length;
+      const a0 = d.gap + 0.4; // start just past the root-facing gap
+      d.cl.ch.forEach((c, j) => {
+        if (!Number.isNaN(c.x)) return;
+        const cs = this.cardFor(c);
+        const a = a0 + ARC * (j + 0.5) / n;
+        let r = rC;
+        let x = d.x + Math.cos(a) * r, y = d.y + Math.sin(a) * r;
+        for (let attempt = 0; attempt < 24; attempt++) {
+          x = d.x + Math.cos(a) * r; y = d.y + Math.sin(a) * r;
+          const hit = taken.some(p =>
+            Math.abs(x - p.x) < (cs.w + p.w) / 2 + GAP &&
+            Math.abs(y - p.y) < (cs.h + p.h) / 2 + GAP);
+          if (!hit) break;
+          r += 10; // safety net: nudge outward along the same angle
         }
-      }
+        c.x = x; c.y = y;
+        taken.push({ x, y, w: cs.w, h: cs.h });
+        placed = true;
+      });
     }
 
     // Root exactly in the middle of the taiji.
@@ -696,10 +686,11 @@ export class MapView {
       ctx.arc(+R / 2, 0, R / 2, Math.PI, 0, true);  // bulges down on the right half
       ctx.stroke();
       ctx.setLineDash([6, 6]);
-      ctx.beginPath(); // the two "dots" mark the hubs: top & bottom
-      ctx.arc(0, -R / 2, R / 4, 0, 2 * Math.PI);
-      ctx.moveTo(R / 4, R / 2);
-      ctx.arc(0, +R / 2, R / 4, 0, 2 * Math.PI);
+      ctx.beginPath(); // the small circles the service cards ride along
+      for (const d of (this.yinyang.dots || [])) {
+        ctx.moveTo(d.x + d.r, d.y);
+        ctx.arc(d.x, d.y, d.r, 0, 2 * Math.PI);
+      }
       ctx.stroke();
       ctx.setLineDash([]);
     }
