@@ -274,7 +274,7 @@ export class MapView {
    * hub's side (a second inner ring appears when the arc overflows).
    */
   yinyangLayout(root, children) {
-    const GAP = 10;
+    const GAP = 8; // ~2mm between cards
     this.yinyang = null;
 
     const kids = children.get(root.id) || [];
@@ -296,22 +296,25 @@ export class MapView {
         fh: Math.max(...sizes.map(s => s.h)),
       };
     });
-    // Radius: the wider platform's arc must fit ~176° of the rim.
+    // Compact circle: rim arcs hold as much as possible, overflow stacks on
+    // inner rings instead of inflating the radius.
     const need = Math.max(...info.map(i => i.cl.ch.length * (i.fw + GAP)));
-    const R = Math.min(1500, need / 3.0) + 70;
+    const R = Math.min(820, need / 2.6) + 60;
     this.yinyang = { R };
 
+    // Asymmetric vertical taiji: Coolify hub in the TOP dot, Xen in the
+    // bottom one — not diametrically opposed left/right.
     const hubs = [
-      { ...info[0], hx: -R / 2, center: Math.PI }, // left dot: Coolify
-      { ...info[1], hx: +R / 2, center: 0 },       // right dot: Xen
+      { ...info[0], hx: 0, hy: -R / 2, center: -Math.PI / 2 }, // top dot
+      { ...info[1], hx: 0, hy: +R / 2, center: +Math.PI / 2 }, // bottom dot
     ];
     let placed = false;
     for (const h of hubs) {
-      if (Number.isNaN(h.cl.node.x)) { h.cl.node.x = h.hx; h.cl.node.y = 0; placed = true; }
+      if (Number.isNaN(h.cl.node.x)) { h.cl.node.x = h.hx; h.cl.node.y = h.hy; placed = true; }
       // Sequential placement along the rim with AABB collision checks —
       // ring junctions can't overlap even when arcs butt against each other.
       const hc = this.cardFor(h.cl.node);
-      const taken = [{ x: h.cl.node.x, y: 0, w: hc.w, h: hc.h }];
+      const taken = [{ x: h.cl.node.x, y: h.hy, w: hc.w, h: hc.h }];
       for (const c of h.cl.ch) {
         if (!Number.isNaN(c.x)) continue;
         let done = false;
@@ -669,10 +672,10 @@ export class MapView {
       ctx.arc(0, R / 2, R / 2, -Math.PI / 2, Math.PI / 2, false);
       ctx.stroke();
       ctx.setLineDash([6, 6]);
-      ctx.beginPath(); // the two "dots" (hub circles), radius R/4
-      ctx.arc(-R / 2, 0, R / 4, 0, 2 * Math.PI);
-      ctx.moveTo(R / 2 + R / 4, 0);
-      ctx.arc(R / 2, 0, R / 4, 0, 2 * Math.PI);
+      ctx.beginPath(); // the two "dots" (hub circles), radius R/4, top & bottom
+      ctx.arc(0, -R / 2, R / 4, 0, 2 * Math.PI);
+      ctx.moveTo(R / 4, R / 2);
+      ctx.arc(0, R / 2, R / 4, 0, 2 * Math.PI);
       ctx.stroke();
       ctx.setLineDash([]);
     }
