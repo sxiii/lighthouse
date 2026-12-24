@@ -1,16 +1,25 @@
-// Map tab: Canvas 2D renderer with drag/pan/zoom, radial layout,
-// offscreen text cache, dirty-flag RAF (no idle frames), localStorage layout.
+// Map tab: Canvas 2D renderer. Nodes are "clouds" = rounded dashed
+// rectangles containing service name, domain, IP and a status lamp.
+// Edges are smooth S-curves (bend - line - bend). Drag/pan/zoom, offscreen
+// text cache, dirty-flag RAF, localStorage layout.
 
 const STATUS_COLORS = {
   0: '#6e7681', // unknown
   1: '#3fb950', // up
-  2: '#d29922', // degraded
-  3: '#f85149', // down
+  2: '#d29922', // degraded (recently gone)
+  3: '#f85149', // down (several failed checks)
   4: '#6e7681', // paused
   5: '#58a6ff', // discovered
 };
 
-const NODE_R = 9;
+const CARD = {
+  padX: 12,
+  padY: 9,
+  lineH: 16,
+  lampR: 5,
+  lampGap: 10,
+  radius: 12,
+};
 
 export class MapView {
   /**
@@ -21,17 +30,16 @@ export class MapView {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.opts = opts;
-    this.nodes = [];          // [{id,name,parent,status,depth,...pos}]
+    this.nodes = [];
     this.byId = new Map();
     this.statuses = new Map();
-    this.textCache = new Map(); // id -> offscreen canvas
+    this.cardCache = new Map(); // id -> {img, w, h}
     this.cam = { x: 0, y: 0, scale: 1 };
     this.dirty = true;
     this.raf = 0;
     this.selected = null;
     this.pointers = new Map();
     this.pinchDist = 0;
-    this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     this._onResize = () => { this.resize(); this.markDirty(); };
     addEventListener('resize', this._onResize);
@@ -44,32 +52,26 @@ export class MapView {
     this.markDirty();
   }
 
-  readSavedLayout() {
-    try {
-      return JSON.parse(localStorage.getItem(this.opts.layoutKey) || '{}');
-    } catch { return {}; }
-  }
-
   resize() {
     const dpr = devicePixelRatio || 1;
     const rect = this.canvas.getBoundingClientRect();
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
     this.dpr = dpr;
+    this.cardCache.clear(); // card images are dpr-scaled
   }
 
   /** Replace topology; keeps existing positions, places new nodes radially. */
   setTopology(root, nodes) {
     const prev = new Map(this.nodes.map(n => [n.id, n]));
     const children = new Map();
-    const all = [{ id: root.id, name: root.name, parent: null }];
+    const all = [{ id: root.id, name: root.name, parent: null, isRoot: true }];
     for (const n of nodes) {
       all.push(n);
       const p = n.parent || root.id;
       if (!children.has(p)) children.set(p, []);
       children.get(p).push(n);
     }
-    // Depth via BFS.
     const depth = new Map([[root.id, 0]]);
     const queue = [root.id];
     while (queue.length) {
@@ -91,24 +93,24 @@ export class MapView {
       };
     });
     this.byId = new Map(this.nodes.map(n => [n.id, n]));
+    this.cardCache.clear();
     this.radialLayout(children, depth);
-    this.textCache.clear();
     this.markDirty();
   }
 
   /** Radial layout by depth for nodes lacking positions. */
   radialLayout(children, depth) {
-    const root = this.byId.values().next().value;
+    const root = this.nodes.find(n => n.isRoot) || this.nodes[0];
     if (!root || Number.isNaN(root.x)) { root.x = 0; root.y = 0; }
     const rings = new Map();
     for (const n of this.nodes) {
-      if (!Number.isNaN(n.x)) continue;
+      if (n.isRoot || !Number.isNaN(n.x)) continue;
       const d = depth.get(n.id) || 1;
       if (!rings.has(d)) rings.set(d, []);
       rings.get(d).push(n);
     }
     for (const [d, group] of rings) {
-      const radius = d * 140;
+      const radius = 120 + d * 220; // cards are wide; generous spacing
       group.forEach((n, i) => {
         const angle = (2 * Math.PI * i) / group.length + d * 0.7;
         n.x = Math.cos(angle) * radius;
@@ -130,7 +132,6 @@ export class MapView {
       if (!children.has(p)) children.set(p, []);
       children.get(p).push(n);
     }
-    // Recompute depths.
     const queue = [rootId];
     while (queue.length) {
       const id = queue.shift();
@@ -151,6 +152,12 @@ export class MapView {
   setSelected(id) {
     this.selected = id;
     this.markDirty();
+  }
+
+  readSavedLayout() {
+    try {
+      return JSON.parse(localStorage.getItem(this.opts.layoutKey) || '{}');
+    } catch { return {}; }
   }
 
   /** Re-read the saved layout (e.g. after switching public/admin key). */
@@ -250,11 +257,10 @@ export class MapView {
     const w = this.canvas.width / this.dpr, h = this.canvas.height / this.dpr;
     const wx = (px - w / 2) / this.cam.scale + this.cam.x;
     const wy = (py - h / 2) / this.cam.scale + this.cam.y;
-    const r = NODE_R * 2 + 4; // cloud silhouette is wider than a circle
     for (let i = this.nodes.length - 1; i >= 0; i--) {
       const n = this.nodes[i];
-      const dx = n.x - wx, dy = n.y - wy;
-      if (dx * dx + dy * dy <= r * r) return n;
+      const card = this.cardFor(n);
+      if (Math.abs(wx - n.x) <= card.w / 2 && Math.abs(wy - n.y) <= card.h / 2) return n;
     }
     return null;
   }
@@ -283,26 +289,78 @@ export class MapView {
     this.raf = 0;
   }
 
-  textFor(node) {
-    let cached = this.textCache.get(node.id);
-    if (!cached) {
-      const pad = 4;
-      const font = '12px system-ui, sans-serif';
-      const meas = document.createElement('canvas').getContext('2d');
-      meas.font = font;
-      const tw = Math.ceil(meas.measureText(node.name).width);
-      cached = document.createElement('canvas');
-      cached.width = (tw + pad * 2) * (this.dpr || 1);
-      cached.height = 16 * (this.dpr || 1);
-      const g = cached.getContext('2d');
-      g.scale(this.dpr || 1, this.dpr || 1);
-      g.font = font;
-      g.fillStyle = '#e6edf3';
-      g.textBaseline = 'middle';
-      g.fillText(node.name, pad, 8);
-      this.textCache.set(node.id, cached);
+  /** Card content lines: name, domain, IP (IP only when present/admin). */
+  cardLines(n) {
+    const lines = [{ text: n.name || n.id, style: 'name' }];
+    if (n.external_url) {
+      let host = n.external_url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      lines.push({ text: host, style: 'dim' });
     }
+    if (n.internal_address) {
+      lines.push({ text: n.internal_address, style: 'dim' });
+    }
+    return lines;
+  }
+
+  /** Offscreen card image (text only; lamp drawn live). Cached per node. */
+  cardFor(n) {
+    const key = n.id + '|' + (n.external_url || '') + '|' + (n.internal_address || '');
+    let cached = this.cardCache.get(key);
+    if (cached) return cached;
+    const dpr = this.dpr || 1;
+    const lines = this.cardLines(n);
+    const meas = document.createElement('canvas').getContext('2d');
+    let textW = 0;
+    for (const ln of lines) {
+      meas.font = ln.style === 'name'
+        ? '600 13px system-ui, sans-serif'
+        : '11px ui-monospace, monospace';
+      textW = Math.max(textW, Math.ceil(meas.measureText(ln.text).width));
+    }
+    const lampW = CARD.lampR * 2 + CARD.lampGap;
+    const w = CARD.padX * 2 + textW + lampW;
+    const h = CARD.padY * 2 + lines.length * CARD.lineH;
+
+    const img = document.createElement('canvas');
+    img.width = Math.ceil(w * dpr);
+    img.height = Math.ceil(h * dpr);
+    const g = img.getContext('2d');
+    g.scale(dpr, dpr);
+    g.textBaseline = 'middle';
+    lines.forEach((ln, i) => {
+      const y = CARD.padY + i * CARD.lineH + CARD.lineH / 2;
+      g.font = ln.style === 'name'
+        ? '600 13px system-ui, sans-serif'
+        : '11px ui-monospace, monospace';
+      g.fillStyle = ln.style === 'name' ? '#e6edf3' : '#8b949e';
+      g.fillText(ln.text, CARD.padX, y);
+    });
+    cached = { img, w, h };
+    this.cardCache.set(key, cached);
     return cached;
+  }
+
+  /** Rounded rectangle path (CSS-pixel space). */
+  roundRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  /** Smooth S-curve between two points: bend - line - bend. */
+  edgeCurve(ctx, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1;
+    if (Math.abs(dy) >= Math.abs(dx)) {
+      // Vertical-dominant: control points pull along Y.
+      ctx.bezierCurveTo(x1, y1 + dy / 2, x2, y2 - dy / 2, x2, y2);
+    } else {
+      // Horizontal-dominant: control points pull along X.
+      ctx.bezierCurveTo(x1 + dx / 2, y1, x2 - dx / 2, y2, x2, y2);
+    }
   }
 
   draw() {
@@ -317,63 +375,75 @@ export class MapView {
 
     const rootId = this.nodes.length ? this.nodes[0].id : null;
 
-    // Edges.
+    // Edges: smooth curves under the (opaque) cards.
     ctx.lineWidth = 1.5 / this.cam.scale;
     for (const n of this.nodes) {
-      if (!n.parent && n.id === rootId) continue;
+      if (n.isRoot || n.id === rootId) continue;
       const p = this.byId.get(n.parent || rootId);
       if (!p) continue;
       ctx.strokeStyle = '#30363d';
       ctx.setLineDash(n.link_style === 'dashed' ? [6, 4] : []);
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
-      ctx.lineTo(n.x, n.y);
+      this.edgeCurve(ctx, p.x, p.y, n.x, n.y);
       ctx.stroke();
       if (n.link_label) {
         ctx.setLineDash([]);
         ctx.fillStyle = '#8b949e';
         ctx.font = '10px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(n.link_label, (p.x + n.x) / 2, (p.y + n.y) / 2 - 4);
+        // Bezier midpoint: (P + 3*C1 + 3*C2 + C) / 8 — approximate with the
+        // average of endpoints offset perpendicularly.
+        const mx = (p.x + n.x) / 2, my = (p.y + n.y) / 2;
+        ctx.fillText(n.link_label, mx, my - 6);
       }
     }
     ctx.setLineDash([]);
 
-    // Nodes: clouds.
+    // Cards.
     ctx.textAlign = 'left';
     for (const n of this.nodes) {
       const st = this.statuses.get(n.id);
       const code = st ? st.status : 0;
       const color = STATUS_COLORS[code] || STATUS_COLORS[0];
-      const r = n.id === rootId ? NODE_R + 3 : NODE_R;
+      const card = this.cardFor(n);
+      const x = n.x - card.w / 2, y = n.y - card.h / 2;
+
+      // Selection halo.
       if (n.id === this.selected) {
-        // Accent halo: enlarged cloud behind the status-colored one.
-        this.cloudPath(ctx, n.x, n.y + r * 0.15, r * 1.28);
-        ctx.fillStyle = '#58a6ff';
+        this.roundRectPath(ctx, x - 3, y - 3, card.w + 6, card.h + 6, CARD.radius + 2);
+        ctx.fillStyle = 'rgba(88, 166, 255, 0.35)';
         ctx.fill();
       }
-      this.cloudPath(ctx, n.x, n.y + r * 0.15, r);
+
+      // Body.
+      this.roundRectPath(ctx, x, y, card.w, card.h, CARD.radius);
+      ctx.fillStyle = '#161b22';
+      ctx.fill();
+      ctx.strokeStyle = n.id === this.selected ? '#58a6ff' : '#484f58';
+      ctx.setLineDash(n.id === this.selected ? [] : [5, 3]);
+      ctx.lineWidth = 1.2 / this.cam.scale;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Text.
+      ctx.drawImage(card.img, x, y, card.w, card.h);
+
+      // Status lamp (top-right).
+      const lx = x + card.w - CARD.padX - CARD.lampR;
+      const ly = y + CARD.padY + CARD.lampR;
+      ctx.beginPath();
+      ctx.arc(lx, ly, CARD.lampR, 0, 2 * Math.PI);
       ctx.fillStyle = color;
       ctx.fill();
-      const img = this.textFor(n);
-      ctx.drawImage(img, n.x + r * 2.1, n.y - 8, img.width / (this.dpr || 1), img.height / (this.dpr || 1));
+      // Subtle ring for readability on the dark card.
+      ctx.beginPath();
+      ctx.arc(lx, ly, CARD.lampR + 1.5, 0, 2 * Math.PI);
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.lineWidth = 1 / this.cam.scale;
+      ctx.stroke();
     }
     ctx.restore();
-  }
-
-  /**
-   * Cloud silhouette: several overlapping circles in one path. With the
-   * default nonzero winding they fill as a union — no interior edges.
-   * Bumps on top, flatter bottom, centered slightly below (x, y).
-   */
-  cloudPath(ctx, x, y, r) {
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, 2 * Math.PI);                              // body
-    ctx.arc(x - r * 0.95, y + r * 0.28, r * 0.68, 0, 2 * Math.PI); // left lobe
-    ctx.arc(x + r * 0.95, y + r * 0.28, r * 0.68, 0, 2 * Math.PI); // right lobe
-    ctx.arc(x - r * 0.38, y - r * 0.55, r * 0.62, 0, 2 * Math.PI); // top-left bump
-    ctx.arc(x + r * 0.42, y - r * 0.5, r * 0.58, 0, 2 * Math.PI);  // top-right bump
-    ctx.closePath();
   }
 
   destroy() {

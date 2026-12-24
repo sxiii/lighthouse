@@ -77,6 +77,18 @@ main { flex: 1; position: relative; overflow: hidden; }
 #details-close { position: absolute; right: 8px; top: 8px; border: none; font-size: 18px; }
 .muted { color: var(--muted); }
 
+.ping-list { list-style: none; padding: 0; margin: 4px 0 0; }
+.ping-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.ping-list li:last-child { border-bottom: none; }
+
 .status-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
 .st-up { background: var(--up); }
 .st-degraded { background: var(--degraded); }

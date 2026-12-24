@@ -14,6 +14,7 @@ const state = {
   byId: new Map(),
   statuses: new Map(), // id -> {status, ms, lastCheck}
   history: new Map(),  // id -> {buf: Float32Array(60), idx, count}
+  pings: new Map(),    // id -> last 5 pings [{status, ms, t}], newest first
   admin: false,
 };
 
@@ -68,6 +69,7 @@ function applyDelta(delta) {
     const [status, ms] = v;
     state.statuses.set(id, { status, ms, lastCheck: delta.t });
     pushHistory(id, ms);
+    pushPing(id, status, ms, delta.t);
   }
   map.setStatuses(statusesForMap());
   table.updateStatuses(state.statuses);
@@ -91,6 +93,16 @@ function pushHistory(id, ms) {
   h.buf[h.idx] = ms >= 0 ? ms : NaN;
   h.idx = (h.idx + 1) % HISTORY_LEN;
   if (h.count < HISTORY_LEN) h.count++;
+}
+
+function pushPing(id, status, ms, t) {
+  let pings = state.pings.get(id);
+  if (!pings) {
+    pings = [];
+    state.pings.set(id, pings);
+  }
+  pings.unshift({ status, ms, t });
+  if (pings.length > 5) pings.length = 5;
 }
 
 function pushStatuses() {
@@ -201,6 +213,7 @@ function renderDetails(id) {
   $('#details-meta').textContent = meta.join(' · ');
 
   drawChart(id);
+  renderPings(id);
 
   const ep = $('#details-endpoints');
   if (state.admin) {
@@ -213,6 +226,44 @@ function renderDetails(id) {
     ep.style.whiteSpace = 'pre-line';
   } else {
     ep.hidden = true;
+  }
+}
+
+function renderPings(id) {
+  let list = $('#details-pings');
+  if (!list) {
+    list = document.createElement('ul');
+    list.id = 'details-pings';
+    list.className = 'ping-list';
+    const chart = $('#details-chart');
+    chart.after(list);
+  }
+  const title = $('#details-pings-title');
+  const pings = state.pings.get(id) || [];
+  if (!title) {
+    const h = document.createElement('p');
+    h.id = 'details-pings-title';
+    h.className = 'muted';
+    h.textContent = 'Last 5 pings';
+    list.before(h);
+  }
+  list.textContent = '';
+  if (!pings.length) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = 'no checks yet';
+    list.appendChild(li);
+    return;
+  }
+  for (const p of pings) {
+    const li = document.createElement('li');
+    const dot = document.createElement('span');
+    dot.className = 'status-dot st-' + (STATUS_NAMES[p.status] || 'unknown');
+    const when = p.t ? new Date(p.t * 1000).toLocaleTimeString() : '—';
+    const ms = p.ms >= 0 ? p.ms + ' ms' : 'no reply';
+    li.appendChild(dot);
+    li.appendChild(document.createTextNode(when + ' · ' + (STATUS_NAMES[p.status] || '?') + ' · ' + ms));
+    list.appendChild(li);
   }
 }
 
