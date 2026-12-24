@@ -56,6 +56,13 @@ type Settings struct {
 	DegradedMS      int      `yaml:"degraded_ms"`
 	FailThreshold   int      `yaml:"fail_threshold"`
 	HistoryPoints   int      `yaml:"history_points"`
+
+	// DNSServer, when set, is used to resolve hostnames for probes (e.g. an
+	// internal resolver that knows split-horizon records).
+	DNSServer string `yaml:"dns_server"`
+	// DNSOverrides maps a hostname directly to an IP, bypassing all DNS.
+	// Used for domains missing from public DNS (resolved only locally).
+	DNSOverrides map[string]string `yaml:"dns_overrides"`
 }
 
 // Node is a monitored service.

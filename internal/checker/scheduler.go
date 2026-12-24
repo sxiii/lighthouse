@@ -117,6 +117,8 @@ func (c *Scheduler) worker(ctx context.Context) {
 
 func (c *Scheduler) schedule(ctx context.Context, now time.Time) {
 	cfg := c.cfgFn()
+	// Keep probe DNS settings in sync with the current config.
+	SetDNS(cfg.Settings.DNSServer, cfg.Settings.DNSOverrides)
 	nodes := c.probeNodes(cfg)
 	live := make(map[string]bool, len(nodes))
 	for i := range nodes {

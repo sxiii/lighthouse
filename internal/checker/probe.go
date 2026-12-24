@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	probing "github.com/prometheus-community/pro-bing"
@@ -18,6 +19,60 @@ import (
 
 // certWarn is how close a TLS certificate expiry gets us to "degraded".
 const certWarn = 14 * 24 * time.Hour
+
+// DNS resolution overrides for probes. Some service domains are missing from
+// public DNS (split-horizon setups); dns_overrides pins host -> IP and
+// dns_server points probes at an internal resolver instead of the system one.
+var (
+	dnsMu        sync.RWMutex
+	dnsOverrides = map[string]string{}
+	dnsServer    string
+)
+
+// SetDNS configures the probe resolver. Called by the scheduler on every
+// config reload; safe for concurrent use.
+func SetDNS(server string, overrides map[string]string) {
+	dnsMu.Lock()
+	defer dnsMu.Unlock()
+	dnsServer = server
+	dnsOverrides = overrides
+	if dnsOverrides == nil {
+		dnsOverrides = map[string]string{}
+	}
+}
+
+// resolveHost maps a hostname to an IP for dialing: static overrides win,
+// then the configured DNS server, then the system resolver.
+func resolveHost(ctx context.Context, host string) (string, error) {
+	dnsMu.RLock()
+	ov, dnsSrv := dnsOverrides[host], dnsServer
+	dnsMu.RUnlock()
+	if ov != "" {
+		return ov, nil
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return host, nil
+	}
+	if dnsSrv != "" {
+		r := &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				d := net.Dialer{Timeout: 2 * time.Second}
+				return d.DialContext(ctx, "udp", net.JoinHostPort(dnsSrv, "53"))
+			},
+		}
+		ips, err := r.LookupHost(ctx, host)
+		if err != nil {
+			return "", err
+		}
+		return ips[0], nil
+	}
+	ips, err := net.DefaultResolver.LookupHost(ctx, host)
+	if err != nil {
+		return "", err
+	}
+	return ips[0], nil
+}
 
 // ErrNoCapability marks checks that cannot run due to missing privileges
 // (ICMP without CAP_NET_RAW). They do not count as node failures.
@@ -45,10 +100,19 @@ func ProbeHTTP(ctx context.Context, rawurl string, timeout time.Duration, expect
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			d := net.Dialer{Timeout: timeout}
+			host := u.Hostname()
+			// Route through the override/custom resolver; TLS SNI keeps the
+			// original hostname either way.
+			if ip, err := resolveHost(ctx, host); err == nil && ip != host {
+				if p := u.Port(); p != "" {
+					addr = net.JoinHostPort(ip, p)
+				} else {
+					addr = net.JoinHostPort(ip, "443")
+				}
+			}
 			if !https {
 				return d.DialContext(ctx, network, addr)
 			}
-			host := u.Hostname()
 			conn, err := d.DialContext(ctx, "tcp", addr)
 			if err != nil {
 				return nil, err
@@ -124,6 +188,12 @@ func statusAccepted(code int, expect []int) bool {
 // ProbeTCP dials address with a timeout.
 func ProbeTCP(ctx context.Context, address string, timeout time.Duration) (ProbeResult, error) {
 	d := net.Dialer{Timeout: timeout}
+	// Hostnames (if any) go through overrides / custom DNS too.
+	if h, p, err := net.SplitHostPort(address); err == nil {
+		if ip, rerr := resolveHost(ctx, h); rerr == nil && ip != h {
+			address = net.JoinHostPort(ip, p)
+		}
+	}
 	start := time.Now()
 	conn, err := d.DialContext(ctx, "tcp", address)
 	lat := time.Since(start)

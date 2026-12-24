@@ -9,6 +9,13 @@ settings:
   fail_threshold: 2   # 2 consecutive failed rounds (90s apart) => red
   history_points: 60
 
+  # Domains missing from public DNS (resolved only on your machine via local
+  # DNS/hosts): pin them here, e.g.
+  # dns_overrides:
+  #   park.0x.no: "203.0.113.10"
+  # Or point probes at an internal resolver that knows the records:
+  # dns_server: "192.168.10.1"
+
 nodes:
   - id: gitea
     name: Gitea
