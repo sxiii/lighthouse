@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -270,10 +271,11 @@ type XenOrchestra struct {
 // Source identifies the connector.
 func (c *XenOrchestra) Source() string { return "xo" }
 
-// Fetch lists VMs with name, power state and addresses.
+// Fetch lists VMs with name, power state and addresses. Note: XO returns
+// ONLY the fields listed in ?fields=, so id must be requested explicitly.
 func (c *XenOrchestra) Fetch(ctx context.Context) ([]Node, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET",
-		c.BaseURL+"/rest/v0/vms?fields=name_label,power_state,addresses", nil)
+		c.BaseURL+"/rest/v0/vms?fields=id,name_label,power_state,addresses", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -294,12 +296,21 @@ func (c *XenOrchestra) Fetch(ctx context.Context) ([]Node, error) {
 	slog.Info("xo: fetched VMs", "objects", len(vms))
 	var nodes []Node
 	for _, vm := range vms {
-		id, _ := vm["id"].(string)
-		if id == "" {
-			slog.Debug("xo: VM without id, skipped", "keys", len(vm))
-			continue
+		var id string
+		switch v := vm["id"].(type) {
+		case string:
+			id = v
+		case float64:
+			id = strconv.FormatFloat(v, 'f', -1, 64)
 		}
 		name, _ := vm["name_label"].(string)
+		if id == "" {
+			id = name // fall back to the VM name when id is absent
+		}
+		if id == "" {
+			slog.Debug("xo: VM without id or name_label, skipped", "keys", len(vm))
+			continue
+		}
 		power, _ := vm["power_state"].(string)
 		n := Node{ID: "xo:" + id, Name: name, PowerState: power, Source: "xo"}
 		if addrs, ok := vm["addresses"].(map[string]any); ok {

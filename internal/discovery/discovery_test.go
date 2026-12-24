@@ -70,8 +70,9 @@ func TestXOFetch(t *testing.T) {
 		_, _ = w.Write([]byte(`[
 			{"id":"vm1","name_label":"web-01","power_state":"Running",
 			 "addresses":{"0":{"ip":"10.0.20.5"}}},
-			{"id":"vm2","name_label":"db-01","power_state":"Halted",
-			 "addresses":{"0":"10.0.20.6"}}
+			{"name_label":"db-01","power_state":"Halted",
+			 "addresses":{"0":"10.0.20.6"}},
+			{"id":42,"name_label":"numeric-id","power_state":"Running"}
 		]`))
 	}))
 	defer srv.Close()
@@ -81,14 +82,20 @@ func TestXOFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(nodes) != 2 {
-		t.Fatalf("expected 2 VMs, got %d", len(nodes))
+	if len(nodes) != 3 {
+		t.Fatalf("expected 3 VMs, got %d", len(nodes))
 	}
 	if nodes[0].Address != "10.0.20.5" || nodes[0].PowerState != "Running" {
 		t.Errorf("unexpected vm1: %+v", nodes[0])
 	}
 	if nodes[1].Address != "10.0.20.6" {
 		t.Errorf("unexpected vm2 address: %+v", nodes[1])
+	}
+	if nodes[1].ID != "xo:db-01" {
+		t.Errorf("vm without id should fall back to name_label, got %q", nodes[1].ID)
+	}
+	if nodes[2].ID != "xo:42" {
+		t.Errorf("numeric id not handled: %q", nodes[2].ID)
 	}
 }
 
