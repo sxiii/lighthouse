@@ -319,14 +319,29 @@ export class MapView {
     for (const cl of clusters) {
       const sizes = cl.ch.map(c => this.cardFor(c));
       const n = sizes.length;
-      const sumFoot = sizes.reduce((s, c, j) => {
-        const a = ARC * (j + 0.5) / n; // uniform slot angle (symmetric)
-        return s + GAP + c.w * Math.abs(Math.sin(a)) + c.h * Math.abs(Math.cos(a));
-      }, 0);
-      // 2% breathing room: the theoretical min (sum/ARC) makes wide pairs
-      // collide. Each ring is sized for ITS OWN cards, so both fans have
-      // equal density; tighter padding keeps the rings small.
-      cl.rC = sumFoot / ARC * 1.02 + 18;
+      // Slot angles: uniform steps over the fan arc (even visual spacing).
+      const gapDir = cl === clusters[0] ? 0 : Math.PI; // gap faces the root
+      const a0 = gapDir + (2 * Math.PI - ARC) / 2;
+      const slotA = [];
+      for (let j = 0; j < n; j++) slotA.push(a0 + ARC * (j + 0.5) / n);
+      // Width-optimal assignment: along the ring a card's footprint is its
+      // WIDTH where the tangent is horizontal (top/bottom) and its HEIGHT
+      // where the tangent is vertical (sides). Put the WIDEST cards on the
+      // most vertical-tangent slots — this is what makes long names compact
+      // (the user's hand-placed Xen ring) instead of inflating the radius.
+      const byWidth = sizes.map((s, i) => i).sort((x, y) => sizes[y].w - sizes[x].w);
+      const byVert = slotA.map((a, j) => j)
+        .sort((x, y) => Math.abs(Math.sin(slotA[x])) - Math.abs(Math.sin(slotA[y])));
+      cl.slotA = slotA;
+      cl.assign = new Map();
+      byWidth.forEach((ci, k) => cl.assign.set(ci, byVert[k]));
+      let sum = 0;
+      sizes.forEach((s, i) => {
+        const a = slotA[cl.assign.get(i)];
+        sum += GAP + s.w * Math.abs(Math.sin(a)) + s.h * Math.abs(Math.cos(a));
+      });
+      // 2% breathing room over the theoretical min (sum/ARC).
+      cl.rC = sum / ARC * 1.02 + 18;
       fhMax = Math.max(fhMax, ...sizes.map(s => s.h));
     }
     // Hub distance per cluster: the innermost ring cards sit ~1 card-height
@@ -369,13 +384,11 @@ export class MapView {
       if (Number.isNaN(d.cl.node.x)) { d.cl.node.x = d.x; d.cl.node.y = d.y; placed = true; }
       const hc = this.cardFor(d.cl.node);
       taken.push({ x: d.x, y: d.y, w: hc.w, h: hc.h });
-      const n = d.cl.ch.length;
-      // Start just past the inward gap; the arc wraps around the outer side.
-      const a0 = d.gap + (2 * Math.PI - ARC) / 2;
       d.cl.ch.forEach((c, j) => {
         if (!Number.isNaN(c.x)) return;
         const cs = this.cardFor(c);
-        let a = a0 + ARC * (j + 0.5) / n;
+        // Uniform slot angle from the width-optimal assignment.
+        let a = d.cl.slotA[d.cl.assign.get(j)];
         let r = d.cl.rC;
         let x = d.x + Math.cos(a) * r, y = d.y + Math.sin(a) * r;
         // Never let a card crowd the root: keep this far from the origin.
