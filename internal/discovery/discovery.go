@@ -332,15 +332,3 @@ func isPrivateName(host string) bool {
 	return strings.HasSuffix(lower, ".local") || strings.HasSuffix(lower, ".lan") ||
 		strings.HasSuffix(lower, ".internal")
 }
-
-func copyDiscard(src interface{ Read([]byte) (int, error) }) (int, error) {
-	buf := make([]byte, 4096)
-	total := 0
-	for {
-		n, err := src.Read(buf)
-		total += n
-		if err != nil {
-			return total, err
-		}
-	}
-}

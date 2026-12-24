@@ -19,10 +19,6 @@ func epHTTP(url string, expect ...int) *config.Endpoint {
 	return &config.Endpoint{URL: url, Check: config.Check{Type: "http", ExpectStatus: expect}}
 }
 
-func epTCP(addr string) *config.Endpoint {
-	return &config.Endpoint{Address: addr, Check: config.Check{Type: "tcp"}}
-}
-
 func TestProbeHTTPOK(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

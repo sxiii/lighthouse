@@ -242,3 +242,48 @@ func TestNewStoreMissingFile(t *testing.T) {
 		t.Fatal("expected error for missing file")
 	}
 }
+
+func TestValidateThreeNodeCycle(t *testing.T) {
+	c := validConfig()
+	c.Nodes = append(c.Nodes, Node{ID: "third", Name: "Third", Parent: "gitea"})
+	c.Nodes[0].Parent = "third" // gitea -> third -> sub -> gitea
+	c.Nodes[1].Parent = "gitea"
+	err := Validate(c)
+	if err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("expected cycle, got: %v", err)
+	}
+}
+
+func TestValidateEndpointTargets(t *testing.T) {
+	c := validConfig()
+	c.Nodes[0].Internal = &Endpoint{Check: Check{Type: "tcp"}}  // no address
+	c.Nodes[1].External = &Endpoint{Check: Check{Type: "icmp"}} // no target
+	err := Validate(c)
+	if err == nil {
+		t.Fatal("expected endpoint target errors")
+	}
+	if !strings.Contains(err.Error(), "address") && !strings.Contains(err.Error(), "url") {
+		t.Fatalf("unexpected errors: %v", err)
+	}
+}
+
+func TestValidateMissingNames(t *testing.T) {
+	c := validConfig()
+	c.Nodes[0].Name = ""
+	c.Nodes[1].Name = ""
+	err := Validate(c)
+	if err == nil || !strings.Contains(err.Error(), "name is required") {
+		t.Fatalf("expected name errors: %v", err)
+	}
+}
+
+func TestDurationRoundTrip(t *testing.T) {
+	d := Duration{Duration: 90 * time.Second}
+	if d.String() != "1m30s" {
+		t.Fatalf("string = %s", d.String())
+	}
+	n := Node{Interval: d}
+	if n.EffectiveInterval(Settings{DefaultInterval: Duration{time.Minute}}) != 90*time.Second {
+		t.Fatal("effective interval mismatch")
+	}
+}

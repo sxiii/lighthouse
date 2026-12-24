@@ -1,9 +1,6 @@
 package api
 
 import (
-	"fmt"
-	"time"
-
 	"svcmap/internal/config"
 	"svcmap/internal/store"
 )
@@ -139,5 +136,3 @@ type deltaEvent struct {
 	T int64               `json:"t"`
 	N map[string][2]int64 `json:"n"`
 }
-
-func fmtDuration(d time.Duration) string { return fmt.Sprintf("%s", d) }

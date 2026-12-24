@@ -130,7 +130,3 @@ func TestOutageKeepsLastSnapshot(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 }
-
-func nowFn() (t timeT) { return }
-
-type timeT struct{}
