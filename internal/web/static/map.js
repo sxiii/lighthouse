@@ -26,6 +26,11 @@ const FONT_NAME_PX = 34; // 25.5pt in world units
 const FONT_DIM_PX = 28;  // 21pt
 const FONT_NAME = `600 ${FONT_NAME_PX}px system-ui, sans-serif`;
 const FONT_DIM = `${FONT_DIM_PX}px ui-monospace, monospace`;
+// Yin-Yang uses a smaller name font: cards shrink proportionally, so the
+// rings (and all distances) contract too. At typical fit scales this still
+// renders ~20pt+ on screen.
+const YIN_FONT_NAME_PX = 24;
+const YIN_FONT_NAME = `600 ${YIN_FONT_NAME_PX}px system-ui, sans-serif`;
 
 export class MapView {
   /**
@@ -57,6 +62,7 @@ export class MapView {
     });
     this._bindPointer();
     this.resize();
+    this._manualPos = new Set(); // only USER-dragged positions get persisted
     this._savedLayout = this.readSavedLayout();
     this.markDirty();
   }
@@ -180,7 +186,7 @@ export class MapView {
       y += rowH + CLUSTER_GAP;
     }
     if (Number.isNaN(root.x)) { root.x = 0; root.y = -100; placed = true; }
-    if (placed) { this.saveLayout(); this.fitView(); }
+    if (placed) { this.fitView(); }
   }
 
   /**
@@ -271,7 +277,7 @@ export class MapView {
       }
     }
     if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxR - 60; placed = true; }
-    if (placed) { this.saveLayout(); this.fitView(); }
+    if (placed) { this.fitView(); }
   }
 
   /**
@@ -393,13 +399,12 @@ export class MapView {
       });
     }
 
-    if (placed) { this.saveLayout(); this.fitView(); }
+    if (placed) { this.fitView(); }
   }
 
   /** Switch layout mode; each mode keeps its own saved positions. */
   setMode(mode) {
     if (mode === this.mode) return;
-    this.saveLayout();
     this.mode = mode;
     this._savedLayout = this.readSavedLayout();
     for (const n of this.nodes) {
@@ -445,7 +450,7 @@ export class MapView {
     // and let the user pan/zoom for the rest.
     // Readability floor applies ONLY to yin-yang (its rim is huge); tree and
     // circles must show everything at once, however small that gets.
-    const readable = this.mode === 'yinyang' ? 32 / FONT_NAME_PX : 0;
+    const readable = this.mode === 'yinyang' ? 22 / YIN_FONT_NAME_PX : 0;
     const scale = Math.min(1.25, Math.max(readable,
       Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2))));
     this.cam = {
@@ -457,6 +462,8 @@ export class MapView {
   }
 
   resetLayout() {
+    this._manualPos = new Set();
+    try { localStorage.removeItem(this.layoutStoreKey()); } catch { /* ignore */ }
     for (const n of this.nodes) { n.x = NaN; n.y = NaN; }
     this.cam = { x: 0, y: 0, scale: 1 };
     this.autoLayout(this.buildChildren());
@@ -495,9 +502,13 @@ export class MapView {
   saveLayout() {
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => {
+      // Persist ONLY manually dragged cards. Auto-computed positions must
+      // never be stored, or stale geometry would block future layout updates.
       const out = {};
       for (const n of this.nodes) {
-        if (Number.isFinite(n.x)) out[n.id] = [Math.round(n.x) / 1000, Math.round(n.y) / 1000];
+        if (this._manualPos.has(n.id) && Number.isFinite(n.x)) {
+          out[n.id] = [Math.round(n.x) / 1000, Math.round(n.y) / 1000];
+        }
       }
       try { localStorage.setItem(this.layoutStoreKey(), JSON.stringify(out)); } catch { /* ignore */ }
     }, 500);
@@ -533,12 +544,12 @@ export class MapView {
       } else if (this._dragNode) {
         this._dragNode.x += dx / this.cam.scale;
         this._dragNode.y += dy / this.cam.scale;
+        this._manualPos.add(this._dragNode.id);
         this.saveLayout();
         this.markDirty();
       } else {
         this.cam.x -= dx / this.cam.scale;
         this.cam.y -= dy / this.cam.scale;
-        this.saveLayout();
         this.markDirty();
       }
     });
@@ -612,6 +623,14 @@ export class MapView {
   }
 
   /** Card content lines: name, domain, IP (IP only when present/admin). */
+  /** Mode-aware fonts: yin-yang uses the compact name font. */
+  fontFor(style) {
+    if (this.mode === 'yinyang') {
+      return style === 'name' ? YIN_FONT_NAME : FONT_DIM;
+    }
+    return style === 'name' ? FONT_NAME : FONT_DIM;
+  }
+
   cardLines(n, compact = false) {
     const lines = [{ text: n.name || n.id, style: 'name' }];
     if (compact) return lines; // yin-yang rim: name only, to keep R small
@@ -637,7 +656,7 @@ export class MapView {
     const meas = document.createElement('canvas').getContext('2d');
     let textW = 0;
     for (const ln of lines) {
-      meas.font = ln.style === 'name' ? FONT_NAME : FONT_DIM;
+      meas.font = this.fontFor(ln.style);
       textW = Math.max(textW, Math.ceil(meas.measureText(ln.text).width));
     }
     const lampW = CARD.lampR * 2 + CARD.lampGap;
@@ -652,7 +671,7 @@ export class MapView {
     g.textBaseline = 'middle';
     lines.forEach((ln, i) => {
       const y = CARD.padY + i * CARD.lineH + CARD.lineH / 2;
-      g.font = ln.style === 'name' ? FONT_NAME : FONT_DIM;
+      g.font = this.fontFor(ln.style);
       g.fillStyle = ln.style === 'name' ? '#e6edf3' : '#8b949e';
       g.fillText(ln.text, CARD.padX, y);
     });
