@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ const usage = `svcmap — SXIII Service Map
 usage:
   svcmap [-config path] [-addr host:port]
   svcmap token new          generate an admin token (prints it once, plus its hash)
+  svcmap token check <raw>  check whether a raw token matches ADMIN_TOKEN_HASHES from .env
   svcmap healthcheck        probe /healthz of the local instance (Docker HEALTHCHECK)
 `
 
@@ -45,8 +47,11 @@ func main() {
 		case "healthcheck":
 			os.Exit(runHealthcheck())
 		case "token":
-			if len(os.Args) > 2 && os.Args[2] == "new" {
+			switch {
+			case len(os.Args) > 2 && os.Args[2] == "new":
 				os.Exit(runTokenNew())
+			case len(os.Args) > 3 && os.Args[2] == "check":
+				os.Exit(runTokenCheck(os.Args[3]))
 			}
 			fmt.Fprint(os.Stderr, usage)
 			os.Exit(2)
@@ -187,6 +192,34 @@ func runTokenNew() int {
 	fmt.Println("Add to ADMIN_TOKEN_HASHES (comma-separated for rotation):")
 	fmt.Println(hash)
 	return 0
+}
+
+// runTokenCheck verifies that a raw token matches ADMIN_TOKEN_HASHES
+// (loaded from the environment / .env). Useful when the browser reports
+// "Admin token rejected": it tells you which side is wrong.
+func runTokenCheck(raw string) int {
+	hashes := os.Getenv("ADMIN_TOKEN_HASHES")
+	if strings.TrimSpace(hashes) == "" {
+		fmt.Println("ADMIN_TOKEN_HASHES is empty (check .env) -> every login will be rejected.")
+		return 1
+	}
+	tokens, err := auth.NewTokens(hashes)
+	if err != nil {
+		fmt.Println("ADMIN_TOKEN_HASHES is malformed:", err)
+		fmt.Println("It must be comma-separated hex SHA-256 hashes (64 chars each),")
+		fmt.Println("i.e. the SECOND line printed by 'svcmap token new', not the raw token.")
+		return 1
+	}
+	if tokens.Matches(raw) {
+		fmt.Println("OK: this raw token matches ADMIN_TOKEN_HASHES.")
+		fmt.Println("Use exactly this token (no quotes/spaces) in the browser: http://host:8080/#k=<token>")
+		return 0
+	}
+	fmt.Println("REJECTED: this raw token does NOT match ADMIN_TOKEN_HASHES.")
+	fmt.Println("- The #k= URL takes the RAW token (first line of 'svcmap token new').")
+	fmt.Println("- ADMIN_TOKEN_HASHES in .env takes the HASH (second line of 'svcmap token new').")
+	fmt.Println("Fix: run 'svcmap token new', put the hash into .env, restart, then use the raw token.")
+	return 1
 }
 
 // runHealthcheck probes the local /healthz endpoint; used by the Docker

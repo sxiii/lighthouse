@@ -147,7 +147,16 @@ let suppressHash = false;
 addEventListener('hashchange', () => {
   if (suppressHash) { suppressHash = false; return; }
   const h = location.hash.slice(1);
-  if (h.startsWith('k=')) return; // token fragment handled at load
+  if (h.startsWith('k=')) {
+    // Token appended to the URL after page load (e.g. pasted into the
+    // address bar): handle it the same way as at boot, then clean up.
+    const token = h.slice(2);
+    history.replaceState(null, '', location.pathname + location.search);
+    if (token && !state.admin) {
+      tryAdminToken(token).then(ok => { if (!ok) switchView('map'); });
+    }
+    return;
+  }
   switchView(h || 'map');
 });
 
