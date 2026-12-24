@@ -200,7 +200,6 @@ func (c *Coolify) Fetch(ctx context.Context) ([]Node, error) {
 		for _, a := range apps {
 			uuid, _ := a["uuid"].(string)
 			name, _ := a["name"].(string)
-			fqdn, _ := a["fqdn"].(string)
 			if uuid == "" {
 				continue
 			}
@@ -210,18 +209,13 @@ func (c *Coolify) Fetch(ctx context.Context) ([]Node, error) {
 			}
 			seen[id] = true
 			n := Node{ID: id, Name: name, Source: "coolify"}
-			if fqdn != "" && !strings.HasPrefix(fqdn, ".") {
-				scheme := "https"
-				if isPrivateName(fqdn) {
-					scheme = "http"
-				}
-				n.URL = scheme + "://" + fqdn
-			}
+			n.URL = fqdnToURL(firstDomain(a["fqdn"]))
 			nodes = append(nodes, n)
 		}
 	}
 
-	// Services without applications: include by name only.
+	// Services (docker compose stacks): the list may already carry fqdn;
+	// otherwise fetch per-service details, which report a per-container fqdn.
 	var services []map[string]any
 	if err := c.get(ctx, "/api/v1/services", &services); err == nil {
 		for _, s := range services {
@@ -231,7 +225,12 @@ func (c *Coolify) Fetch(ctx context.Context) ([]Node, error) {
 				continue
 			}
 			seen["coolify:"+uuid] = true
-			nodes = append(nodes, Node{ID: "coolify:" + uuid, Name: name, Source: "coolify"})
+			n := Node{ID: "coolify:" + uuid, Name: name, Source: "coolify"}
+			n.URL = fqdnToURL(firstDomain(s["fqdn"]))
+			if n.URL == "" {
+				n.URL = c.fetchServiceDomain(ctx, uuid)
+			}
+			nodes = append(nodes, n)
 		}
 	}
 
@@ -239,6 +238,66 @@ func (c *Coolify) Fetch(ctx context.Context) ([]Node, error) {
 		return nil, errors.New("coolify: neither /applications nor /services responded")
 	}
 	return nodes, nil
+}
+
+// firstDomain normalizes a Coolify fqdn field: it can be a plain string, a
+// comma-separated list of URLs ("The application URLs in a comma-separated
+// list") or null.
+func firstDomain(v any) string {
+	switch t := v.(type) {
+	case string:
+		if i := strings.IndexAny(t, ",\n"); i >= 0 {
+			t = t[:i]
+		}
+		return strings.TrimSpace(t)
+	case []any:
+		if len(t) > 0 {
+			s, _ := t[0].(string)
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+// fqdnToURL turns a bare hostname (possibly with scheme or trailing path)
+// into an absolute URL; returns "" when the value is not a usable domain.
+func fqdnToURL(fqdn string) string {
+	fqdn = strings.TrimSpace(fqdn)
+	if fqdn == "" || fqdn == "." || strings.HasPrefix(fqdn, ".") {
+		return ""
+	}
+	if strings.HasPrefix(fqdn, "https://") || strings.HasPrefix(fqdn, "http://") {
+		return fqdn
+	}
+	scheme := "https"
+	if isPrivateName(fqdn) {
+		scheme = "http"
+	}
+	return scheme + "://" + fqdn
+}
+
+// fetchServiceDomain asks Coolify for one service's details and digs out the
+// fqdn Coolify reports there (top-level or per-container). Errors are not
+// fatal — the node simply stays without a domain.
+func (c *Coolify) fetchServiceDomain(ctx context.Context, uuid string) string {
+	var detail map[string]any
+	if err := c.get(ctx, "/api/v1/services/"+uuid, &detail); err != nil {
+		return ""
+	}
+	if u := fqdnToURL(firstDomain(detail["fqdn"])); u != "" {
+		return u
+	}
+	containers, _ := detail["containers"].([]any)
+	for _, item := range containers {
+		cm, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if u := fqdnToURL(firstDomain(cm["fqdn"])); u != "" {
+			return u
+		}
+	}
+	return ""
 }
 
 func (c *Coolify) get(ctx context.Context, path string, out any) error {

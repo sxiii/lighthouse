@@ -98,6 +98,9 @@ main { flex: 1; position: relative; overflow: hidden; }
 
 /* Table view */
 #view-table { display: flex; flex-direction: column; }
+/* The hidden attribute must win over author display rules (UA [hidden] loses
+   to #id selectors, which stacked table over the map view). */
+.view[hidden], [hidden] { display: none !important; }
 
 #table-controls {
   display: flex;

@@ -52,11 +52,17 @@ func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
 		}
 	}
 	var out []adminNode
+	// Discovered nodes live inside a platform group node (e.g. "Coolify"),
+	// which is itself a child of the root — the map shows one cloud per
+	// platform with its services nested inside.
+	groupNames := map[string]string{"coolify": "Coolify", "xo": "Xen Orchestra"}
 	for _, src := range []string{"coolify", "xo"} {
 		nodes, at, err := a.disc.Cached(src)
 		if err != nil {
 			continue
 		}
+		groupID := "group:" + src
+		var children []adminNode
 		for _, dn := range nodes {
 			if manualIDs[dn.ID] ||
 				(dn.URL != "" && manualURLs[dn.URL]) ||
@@ -66,7 +72,7 @@ func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
 			an := adminNode{
 				ID:        dn.ID,
 				Name:      dn.Name,
-				Parent:    cfg.Root.ID,
+				Parent:    groupID,
 				Status:    int(store.Discovered),
 				LastCheck: at.Unix(),
 			}
@@ -76,8 +82,18 @@ func (a *App) discoveredAdminNodes(cfg *config.Config) []adminNode {
 			if dn.Address != "" {
 				an.InternalAddress = dn.Address
 			}
-			out = append(out, an)
+			children = append(children, an)
 		}
+		if len(children) == 0 {
+			continue
+		}
+		out = append(out, adminNode{
+			ID:     groupID,
+			Name:   groupNames[src],
+			Parent: cfg.Root.ID,
+			Status: int(store.Discovered),
+		})
+		out = append(out, children...)
 	}
 	return out
 }

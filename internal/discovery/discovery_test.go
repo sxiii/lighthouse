@@ -46,6 +46,51 @@ func TestCoolifyFetch(t *testing.T) {
 	}
 }
 
+func TestCoolifyDomains(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/applications":
+			// fqdn as a comma-separated list and as a full URL.
+			_, _ = w.Write([]byte(`[
+				{"uuid":"u1","name":"Multi","fqdn":"a.example.com, b.example.com"},
+				{"uuid":"u2","name":"WithScheme","fqdn":"https://s.example.com/path"}
+			]`))
+		case "/api/v1/services":
+			_, _ = w.Write([]byte(`[
+				{"uuid":"s1","name":"InList","fqdn":"list.example.com"},
+				{"uuid":"s2","name":"InDetail"}
+			]`))
+		case "/api/v1/services/s2":
+			_, _ = w.Write([]byte(`{"uuid":"s2","fqdn":null,"containers":[{"fqdn":"detail.example.com"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Coolify{BaseURL: srv.URL, Token: "tok", Client: srv.Client()}
+	nodes, err := c.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]string{}
+	for _, n := range nodes {
+		byID[n.ID] = n.URL
+	}
+	if byID["coolify:u1"] != "https://a.example.com" {
+		t.Errorf("comma-separated fqdn: got %q", byID["coolify:u1"])
+	}
+	if byID["coolify:u2"] != "https://s.example.com/path" {
+		t.Errorf("prefixed fqdn: got %q", byID["coolify:u2"])
+	}
+	if byID["coolify:s1"] != "https://list.example.com" {
+		t.Errorf("service fqdn from list: got %q", byID["coolify:s1"])
+	}
+	if byID["coolify:s2"] != "https://detail.example.com" {
+		t.Errorf("service fqdn from detail: got %q", byID["coolify:s2"])
+	}
+}
+
 func TestCoolifyAuthFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
