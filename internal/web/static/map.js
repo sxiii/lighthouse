@@ -295,17 +295,37 @@ export class MapView {
     // platform, evenly spaced on the circumference. The arc leaves a gap
     // facing the root (so nothing collides with the middle card). The big
     // circle is then sized to contain both small circles.
-    const ARC = 2 * Math.PI - 0.8; // ~294°, gap toward the root
+    // Big gap toward the root, like in the user's sketch: the fan covers a
+    // bit over half the circle, the empty half faces the middle.
+    const ARC = 2 * Math.PI - 2.0; // ~236° of ring, ~124° gap
+    // Compact "peacock fan" radius: each card needs room along the tangent,
+    // which is its WIDTH at the top/bottom of the ring and its HEIGHT along
+    // the sides. Size the ring from the AVERAGE footprint so the fan is dense
+    // (a collision pass still fixes any local squeeze).
     let rC = 0, fhMax = 0;
     for (const cl of clusters) {
       const sizes = cl.ch.map(c => this.cardFor(c));
-      const fw = Math.max(...sizes.map(s => s.w));
-      const fh = Math.max(...sizes.map(s => s.h));
-      rC = Math.max(rC, cl.ch.length * (fw + GAP + 20) / ARC);
-      fhMax = Math.max(fhMax, fh);
+      const n = sizes.length;
+      const theta = ARC / n; // angular slot per card
+      // Tangential footprint per card: width at the top/bottom of the ring,
+      // height along the sides. The ring must fit the WIDEST adjacent pair,
+      // so uniform spacing never needs a collision push-out.
+      const foot = sizes.map((c, j) => {
+        const a = ARC * (j + 0.5) / n; // uniform slot angle (symmetric)
+        return GAP + c.w * Math.abs(Math.sin(a)) + c.h * Math.abs(Math.cos(a));
+      });
+      let maxPair = 0;
+      for (let j = 0; j < n; j++) {
+        const pair = (foot[j] + foot[(j + 1) % n]) / 2;
+        maxPair = Math.max(maxPair, pair);
+      }
+      rC = Math.max(rC, maxPair / theta);
+      fhMax = Math.max(fhMax, ...sizes.map(s => s.h));
     }
-    rC += 60;
-    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 40));
+    rC += 50;
+    // Extra margin so the collision push-out (r += 10 per attempt) stays
+    // inside the big circle.
+    const R = Math.min(3400, 2 * (rC + fhMax / 2 + 200));
     this.yinyang = { R, rC };
 
     // Objects stay vertical: Coolify hub in the TOP small circle, Xen in
@@ -338,7 +358,8 @@ export class MapView {
       const hc = this.cardFor(d.cl.node);
       taken.push({ x: d.x, y: d.y, w: hc.w, h: hc.h });
       const n = d.cl.ch.length;
-      const a0 = d.gap + 0.4; // start just past the root-facing gap
+      // Start just past the root-facing gap so the fan is centred opposite it.
+      const a0 = d.gap + (2 * Math.PI - ARC) / 2;
       d.cl.ch.forEach((c, j) => {
         if (!Number.isNaN(c.x)) return;
         const cs = this.cardFor(c);

@@ -114,7 +114,7 @@ function pushStatuses() {
 // ---------- views ----------
 
 const map = new MapView($('#map-canvas'), {
-  layoutKey: 'svcmap:v13:public:layout',
+  layoutKey: 'svcmap:v14:public:layout',
   onNodeClick: id => openDetails(id),
 });
 
@@ -348,7 +348,7 @@ async function tryAdminToken(token) {
 
 export async function enableAdmin() {
   state.admin = true;
-  map.opts.layoutKey = 'svcmap:v13:admin:layout';
+  map.opts.layoutKey = 'svcmap:v14:admin:layout';
   map.reloadLayout();
   const tabs = $('#tabs');
   for (const name of ['tools', 'settings']) {
