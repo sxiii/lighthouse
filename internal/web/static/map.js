@@ -13,13 +13,15 @@ const STATUS_COLORS = {
 };
 
 const CARD = {
-  padX: 12,
-  padY: 9,
-  lineH: 16,
-  lampR: 5,
-  lampGap: 10,
+  padX: 14,
+  padY: 11,
+  lineH: 22,
+  lampR: 6,
+  lampGap: 12,
   radius: 12,
 };
+const FONT_NAME = '600 15px system-ui, sans-serif';
+const FONT_DIM = '13px ui-monospace, monospace';
 
 export class MapView {
   /**
@@ -94,35 +96,89 @@ export class MapView {
     });
     this.byId = new Map(this.nodes.map(n => [n.id, n]));
     this.cardCache.clear();
-    this.radialLayout(children, depth);
+    // Re-key children by id so autoLayout mutates the live node objects
+    // (this.nodes holds copies, not the originals passed in).
+    const live = new Map();
+    for (const [pid, list] of children) {
+      live.set(pid, list.map(n => this.byId.get(n.id) || n));
+    }
+    this.autoLayout(live);
     this.markDirty();
   }
 
-  /** Radial layout by depth for nodes lacking positions. */
-  radialLayout(children, depth) {
+  /**
+   * Automatic layout: root on top, its children in a row; each child that
+   * has children of its own (e.g. the "Coolify" cloud) becomes a cluster —
+   * a grid of service cards packed under the group card. Grid packing is
+   * much denser than rings, so 40+ services stay compact and readable.
+   * Nodes with saved/dragged positions are never moved.
+   */
+  autoLayout(children) {
     const root = this.nodes.find(n => n.isRoot) || this.nodes[0];
-    if (!root || Number.isNaN(root.x)) { root.x = 0; root.y = 0; }
-    const rings = new Map();
+    if (!root) return;
+    const SLOT = 235; // horizontal card pitch (card ~180-200px + small gap)
+    const ROWH = 122; // vertical card pitch
+    const CLUSTER_GAP = 60;
+    const GRID_TOP = 90; // first grid row, below the group card
+
+    const kids = (children.get(root.id) || []);
+    const blocks = kids.map(k => {
+      const ch = children.get(k.id) || [];
+      if (!ch.length) return { node: k, w: SLOT };
+      // Near-square clusters fit 16:9 screens best when several sit in a row.
+      const cols = Math.max(2, Math.round(Math.sqrt(ch.length / 2)));
+      const rows = Math.ceil(ch.length / cols);
+      return { node: k, ch, cols, rows, w: Math.max(SLOT, cols * SLOT) };
+    });
+    const totalW = blocks.reduce((s, b) => s + b.w, 0) + CLUSTER_GAP * Math.max(0, blocks.length - 1);
+    let x = -totalW / 2;
+    let maxH = 0;
+    let placed = false;
+    for (const b of blocks) {
+      const cx = x + b.w / 2;
+      if (Number.isNaN(b.node.x)) { b.node.x = cx; b.node.y = 0; placed = true; }
+      if (b.ch) {
+        b.ch.forEach((c, i) => {
+          const col = i % b.cols, row = Math.floor(i / b.cols);
+          if (Number.isNaN(c.x)) {
+            c.x = cx - (b.cols - 1) * SLOT / 2 + col * SLOT;
+            c.y = GRID_TOP + row * ROWH;
+            placed = true;
+          }
+        });
+        maxH = Math.max(maxH, GRID_TOP + b.rows * ROWH);
+      }
+      x += b.w + CLUSTER_GAP;
+    }
+    if (Number.isNaN(root.x)) { root.x = 0; root.y = -maxH / 2 - 150; placed = true; }
+    if (placed) {
+      this.saveLayout();
+      this.fitView();
+    }
+  }
+
+  /** Zoom/pan so that every card is visible (used after auto layout). */
+  fitView() {
+    if (!this.nodes.length) return;
+    const w = this.canvas.width / (this.dpr || 1);
+    const h = this.canvas.height / (this.dpr || 1);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const n of this.nodes) {
-      if (n.isRoot || !Number.isNaN(n.x)) continue;
-      const d = depth.get(n.id) || 1;
-      if (!rings.has(d)) rings.set(d, []);
-      rings.get(d).push(n);
+      const card = this.cardFor(n);
+      minX = Math.min(minX, n.x - card.w / 2);
+      maxX = Math.max(maxX, n.x + card.w / 2);
+      minY = Math.min(minY, n.y - card.h / 2);
+      maxY = Math.max(maxY, n.y + card.h / 2);
     }
-    for (const [d, group] of rings) {
-      // Ring radius must fit every card with a gap: circumference has to be
-      // at least n * (estimated card footprint). Otherwise dense rings
-      // (e.g. 26 Coolify services) overlap each other.
-      const footprint = 260; // ~card width (name+domain+IP+label) plus gap
-      const fitR = (group.length * footprint) / (2 * Math.PI);
-      const radius = Math.max(120 + d * 220, fitR);
-      group.forEach((n, i) => {
-        const angle = (2 * Math.PI * i) / group.length + d * 0.7;
-        n.x = Math.cos(angle) * radius;
-        n.y = Math.sin(angle) * radius;
-      });
-    }
-    this.saveLayout();
+    const pad = 60;
+    const scale = Math.min(1.25, Math.max(0.15,
+      Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2))));
+    this.cam = {
+      scale,
+      x: (minX + maxX) / 2,
+      y: (minY + maxY) / 2,
+    };
+    this.markDirty();
   }
 
   resetLayout() {
@@ -145,7 +201,7 @@ export class MapView {
         queue.push(c.id);
       }
     }
-    this.radialLayout(children, depth);
+    this.autoLayout(children);
     this.markDirty();
   }
 
@@ -317,9 +373,7 @@ export class MapView {
     const meas = document.createElement('canvas').getContext('2d');
     let textW = 0;
     for (const ln of lines) {
-      meas.font = ln.style === 'name'
-        ? '600 13px system-ui, sans-serif'
-        : '11px ui-monospace, monospace';
+      meas.font = ln.style === 'name' ? FONT_NAME : FONT_DIM;
       textW = Math.max(textW, Math.ceil(meas.measureText(ln.text).width));
     }
     const lampW = CARD.lampR * 2 + CARD.lampGap;
@@ -334,9 +388,7 @@ export class MapView {
     g.textBaseline = 'middle';
     lines.forEach((ln, i) => {
       const y = CARD.padY + i * CARD.lineH + CARD.lineH / 2;
-      g.font = ln.style === 'name'
-        ? '600 13px system-ui, sans-serif'
-        : '11px ui-monospace, monospace';
+      g.font = ln.style === 'name' ? FONT_NAME : FONT_DIM;
       g.fillStyle = ln.style === 'name' ? '#e6edf3' : '#8b949e';
       g.fillText(ln.text, CARD.padX, y);
     });
