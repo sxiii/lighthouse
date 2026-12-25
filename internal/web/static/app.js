@@ -79,36 +79,16 @@ function passFilter(n) {
 }
 
 /**
- * Push the filtered node set into both views. Group cards survive while they
- * still have visible children; orphans are re-parented to the root so the
- * tree stays connected.
+ * Push the filtered node set into both views. Group cards (Coolify / Xen)
+ * are STRUCTURAL: they always stay, so the requested layouts (tree blocks,
+ * circles, yin-yang fans) survive at any filter level — only the leaf
+ * services are filtered in and out.
  */
 function applyViewFilter(force) {
   const root = state.root;
   if (!root) return;
-  const visSet = new Set();
-  for (const n of state.nodes) {
-    if (passFilter(n)) visSet.add(n.id);
-  }
-  const kidsByParent = new Map();
-  for (const n of state.nodes) {
-    const p = n.parent || root.id;
-    if (!kidsByParent.has(p)) kidsByParent.set(p, []);
-    kidsByParent.get(p).push(n);
-  }
-  const out = [];
-  for (const n of state.nodes) {
-    if (!visSet.has(n.id)) continue;
-    if (String(n.id).startsWith('group:') && !(kidsByParent.get(n.id) || []).some(k => visSet.has(k.id))) {
-      continue; // drop empty groups
-    }
-    out.push(n);
-  }
-  const outSet = new Set(out.map(n => n.id));
-  const view = out.map(n => {
-    const p = n.parent || root.id;
-    return p !== root.id && !outSet.has(p) ? { ...n, parent: root.id } : n;
-  });
+  const view = state.nodes.filter(n =>
+    String(n.id).startsWith('group:') || passFilter(n));
   lastVisKey = view.map(n => n.id).join(',');
   map.setTopology(root, view);
   table.setTopology(root, view);
@@ -126,7 +106,9 @@ function applyDelta(delta) {
   table.rememberStatuses(state.statuses);
   table.applyFilter();
   // Re-filter views when a status change flips a node in/out of the filter.
-  const key = state.nodes.filter(passFilter).map(n => n.id).join(',');
+  const key = state.nodes
+    .filter(n => String(n.id).startsWith('group:') || passFilter(n))
+    .map(n => n.id).join(',');
   if (key !== lastVisKey) applyViewFilter();
   if (selected) renderDetails(selected);
 }
