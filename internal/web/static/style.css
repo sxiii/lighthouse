@@ -82,6 +82,7 @@ main { flex: 1; position: relative; overflow: hidden; }
 .panel p { margin: 4px 0; }
 #details-close { position: absolute; z-index: 6; right: 8px; top: 8px; border: none; font-size: 18px; }
 #details-chart { display: block; max-width: 100%; margin-top: 6px; }
+#details-chart[hidden] { display: none; }
 .muted { color: var(--muted); }
 
 .ping-list { list-style: none; padding: 0; margin: 4px 0 0; }

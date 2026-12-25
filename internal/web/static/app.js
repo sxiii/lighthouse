@@ -57,6 +57,13 @@ function applyTopology(topo) {
   state.root = topo.root;
   state.nodes = topo.nodes || [];
   state.byId = new Map(state.nodes.map(n => [n.id, n]));
+  // Seed statuses from the topology itself so lamps/details are correct
+  // immediately (SSE deltas only carry CHANGES, not the initial state).
+  for (const n of state.nodes) {
+    if (typeof n.status === 'number') {
+      state.statuses.set(n.id, { status: n.status, ms: n.ms ?? -1, lastCheck: n.last_check || 0 });
+    }
+  }
   $('#root-name').textContent = topo.root.name || 'Service Map';
   fillGroups();
   applyViewFilter(true);
@@ -324,7 +331,10 @@ document.addEventListener('keydown', e => {
 });
 
 function renderDetails(id) {
-  const n = state.byId.get(id);
+  let n = state.byId.get(id);
+  if (!n && state.root && id === state.root.id) {
+    n = { id, name: state.root.name }; // root node: still show something
+  }
   if (!n) return;
   $('#details-name').textContent = n.name || id;
   const st = state.statuses.get(id) || { status: 0, ms: -1 };
@@ -341,7 +351,11 @@ function renderDetails(id) {
   if (n.tags && n.tags.length) meta.push('tags: ' + n.tags.join(', '));
   $('#details-meta').textContent = meta.join(' · ');
 
-  drawChart(id);
+  // Hide the latency chart entirely when there is no history yet — an empty
+  // 60px canvas reads as dead space inside the panel.
+  const hasHistory = (state.history.get(id)?.count || 0) > 0;
+  $('#details-chart').hidden = !hasHistory;
+  if (hasHistory) drawChart(id);
   renderPings(id);
 
   const ep = $('#details-endpoints');

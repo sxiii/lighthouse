@@ -481,9 +481,10 @@ export class MapView {
     }
     const pad = 60;
     // True auto-size: fit ALL cards into the viewport — zoom in when there
-    // is room to spare, zoom out when they don't fit. No caps, no floors.
-    const scale = Math.min(w / (maxX - minX + pad * 2),
-                           h / (maxY - minY + pad * 2));
+    // is room to spare, zoom out when they don't fit. Capped at 1.6 so a
+    // single card doesn't balloon to fill the entire screen.
+    const scale = Math.min(1.6,
+      Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2)));
     this.cam = {
       scale,
       x: (minX + maxX) / 2,
