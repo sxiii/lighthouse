@@ -150,11 +150,21 @@ function pushStatuses() {
 
 const map = new MapView($('#map-canvas'), {
   layoutKey: 'svcmap:v17:public:layout',
-  onNodeClick: id => openDetails(id),
+  // Ignore node clicks for a moment right after closing the panel: a stray
+  // pointerup landing on a card underneath the (just closed) panel must not
+  // instantly reopen it.
+  onNodeClick: id => {
+    if (Date.now() - lastDetailsClose < 300) return;
+    openDetails(id);
+  },
+  onBackgroundClick: () => { if (selected) closeDetails(); },
 });
 
 const table = new TableView($('#table-wrap'), {
-  onNodeClick: id => openDetails(id),
+  onNodeClick: id => {
+    if (Date.now() - lastDetailsClose < 300) return;
+    openDetails(id);
+  },
 });
 
 $('#reset-layout').addEventListener('click', () => map.resetLayout());
@@ -290,10 +300,27 @@ function openDetails(id) {
   $('#details').hidden = false;
 }
 
-$('#details-close').addEventListener('click', () => {
+let lastDetailsClose = 0;
+
+function closeDetails() {
   selected = null;
-  $('#details').hidden = true;
+  lastDetailsClose = Date.now();
+  const d = $('#details');
+  if (d) d.hidden = true;
   map.setSelected(null);
+}
+
+// Delegated listener: works even if the panel is re-rendered, and catches
+// clicks that land on the × via bubbling from any inner node.
+document.addEventListener('click', e => {
+  if (e.target && e.target.closest && e.target.closest('#details-close')) {
+    e.stopPropagation();
+    closeDetails();
+  }
+});
+// Escape also closes the details cloud.
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && selected) closeDetails();
 });
 
 function renderDetails(id) {

@@ -596,6 +596,8 @@ export class MapView {
           } else {
             this.opts.onNodeClick(hit.id);
           }
+        } else if (this.opts.onBackgroundClick) {
+          this.opts.onBackgroundClick(); // click on empty canvas
         }
       }
       this._dragNode = null;
