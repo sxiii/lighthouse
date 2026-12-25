@@ -34,7 +34,7 @@ nodes:
     group: lan
     public: false
     internal:
-      address: 192.168.10.200:22
+      address: 192.168.10.250:22
       check: { type: tcp }
     tags: [hardware]
 
