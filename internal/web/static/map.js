@@ -447,6 +447,8 @@ export class MapView {
     }
     this.cardCache.clear();
     this.autoLayout(this.buildChildren());
+    // Auto-size: every mode switch reframes the whole map to the viewport.
+    this.fitView();
     this.markDirty();
   }
 
@@ -478,15 +480,10 @@ export class MapView {
       maxY = Math.max(maxY, n.y + card.h / 2);
     }
     const pad = 60;
-    // Readability floor: the on-screen name must stay >= ~24pt (32px),
-    // i.e. scale >= 32/FONT_NAME_PX. If the map doesn't fit at that scale
-    // (e.g. 47 cards on the yin-yang rim), show it as large as readable
-    // and let the user pan/zoom for the rest.
-    // Readability floor applies ONLY to yin-yang (its rim is huge); tree and
-    // circles must show everything at once, however small that gets.
-    const readable = this.mode === 'yinyang' ? 0.9 : 0;
-    const scale = Math.min(1.25, Math.max(readable,
-      Math.min(w / (maxX - minX + pad * 2), h / (maxY - minY + pad * 2))));
+    // True auto-size: fit ALL cards into the viewport — zoom in when there
+    // is room to spare, zoom out when they don't fit. No caps, no floors.
+    const scale = Math.min(w / (maxX - minX + pad * 2),
+                           h / (maxY - minY + pad * 2));
     this.cam = {
       scale,
       x: (minX + maxX) / 2,

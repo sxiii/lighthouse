@@ -159,6 +159,17 @@ const table = new TableView($('#table-wrap'), {
 
 $('#reset-layout').addEventListener('click', () => map.resetLayout());
 
+// Restore the last layout mode so a page Refresh keeps the current view.
+try {
+  const savedMode = localStorage.getItem('svcmap:mode');
+  if (savedMode && savedMode !== map.mode) {
+    map.mode = savedMode;
+    for (const b of document.querySelectorAll('#layout-modes [data-mode]')) {
+      b.classList.toggle('active', b.dataset.mode === savedMode);
+    }
+  }
+} catch { /* private mode etc. */ }
+
 // Layout mode buttons: tree / circles / yin-yang. The active mode's button
 // stays "pressed" (.active). Each mode keeps its own saved positions.
 for (const btn of document.querySelectorAll('#layout-modes [data-mode]')) {
@@ -166,6 +177,7 @@ for (const btn of document.querySelectorAll('#layout-modes [data-mode]')) {
     const mode = btn.dataset.mode;
     if (mode === map.mode) return;
     map.setMode(mode);
+    try { localStorage.setItem('svcmap:mode', mode); } catch { /* ignore */ }
     for (const b of document.querySelectorAll('#layout-modes [data-mode]')) {
       b.classList.toggle('active', b === btn);
     }
@@ -243,8 +255,18 @@ function fillGroups() {
 
 $('#search').addEventListener('input', e => table.setFilter({ search: e.target.value }));
 $('#filter-group').addEventListener('change', e => table.setFilter({ group: e.target.value }));
+// Restore the last status filter across Refresh/reload.
+try {
+  const savedFilter = localStorage.getItem('svcmap:statusFilter');
+  if (savedFilter !== null) {
+    statusFilter = savedFilter;
+    const sel = $('#status-filter');
+    if (sel) sel.value = savedFilter;
+  }
+} catch { /* ignore */ }
 $('#status-filter').addEventListener('change', e => {
   statusFilter = e.target.value;
+  try { localStorage.setItem('svcmap:statusFilter', statusFilter); } catch { /* ignore */ }
   lastVisKey = ''; // force re-apply
   applyViewFilter();
 });
