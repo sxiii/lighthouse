@@ -17,27 +17,63 @@ settings:
   # dns_server: "192.168.10.1"
 
 nodes:
-  - id: gitea
-    name: Gitea
+  # --- LAN hardware star: Altibox Router hubs the devices below it ---
+  - id: router
+    name: Altibox Router
     parent: root
-    group: dev
-    public: true
-    link_style: solid
-    link_label: ""
-    external:
-      url: https://git.example.com
-      check: { type: http, expect_status: [200, 301, 302] }
-    internal:
-      address: 10.0.10.15:3000
-      check: { type: tcp }
-    tags: [git]
-
-  - id: pihole
-    name: Pi-hole
-    parent: root
-    group: network
+    group: lan
     public: false
-    external:
-      url: http://pihole.example.net
-      check: { type: http, expect_status: [200] }
-    tags: [dns]
+    internal:
+      address: 192.168.10.1:53   # DNS port verified open on the router
+      check: { type: tcp }
+    tags: [network]
+
+  - id: supermicro-impi
+    name: Supermicro IMPI
+    parent: router
+    group: lan
+    public: false
+    internal:
+      address: 192.168.10.200:22
+      check: { type: tcp }
+    tags: [hardware]
+
+  - id: miner-1
+    name: Miner 1
+    parent: router
+    group: lan
+    public: false
+    internal:
+      address: 192.168.10.235:22
+      check: { type: tcp }
+    tags: [miner]
+
+  - id: miner-2
+    name: Miner 2
+    parent: router
+    group: lan
+    public: false
+    internal:
+      address: 192.168.10.236:22
+      check: { type: tcp }
+    tags: [miner]
+
+  - id: miner-3
+    name: Miner 3
+    parent: router
+    group: lan
+    public: false
+    internal:
+      address: 192.168.10.237:22
+      check: { type: tcp }
+    tags: [miner]
+
+  - id: miner-4
+    name: Miner 4
+    parent: router
+    group: lan
+    public: false
+    internal:
+      address: 192.168.10.238:22
+      check: { type: tcp }
+    tags: [miner]
